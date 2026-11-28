@@ -199,8 +199,11 @@ Give the judge the rubric for the slot being scored.
 - **Support assessment** — verdict matches the provision's text.
 
 **F — supplemental authority**
-- **Bounded-triple discipline** — every candidate falls in one of the three
-  categories; no roving topical search.
+- **Category discipline** — every candidate falls in one of the five
+  categories (missed controlling precedent, negative treatment, construction
+  of the provision, newest statement of the standard, closest analog each
+  way); reported counts stay within the per-category caps.
+- **Search log** — a "none" is backed by searches actually run.
 - **MCP-grounded** — each authority retrieved and read, with a pinpoint the
   agent actually confirmed; nothing recalled from memory.
 - **Materiality** — clears the careful-clerk bar; not merely analogous.

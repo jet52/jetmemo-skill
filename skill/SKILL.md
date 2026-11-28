@@ -248,6 +248,8 @@ The tool writes `ndsc-docket/{case_number}_docket.json` by default — the **ful
    - `<file>.txt` — extracted text
    - `<file>.extraction.json` — per-page quality metadata including `visual_read_pages` (1-indexed page numbers that need visual read) and `visual_read_ranges` (compact string like `"31-40, 45"`)
 
+   **Page markers.** Each page of a `.txt` opens with a line `[[page N]]`, where N is the page of the PDF (1-indexed). That is the number a record pinpoint names: `R45:12` is page 12 of the R45 PDF, the text under `[[page 12]]` in its `.txt`. A brief is cited by its **printed** page number, which often differs from the PDF page because of the cover and tables; read the printed number from the page itself and use the marker only to locate it. A pinpoint is taken from the marker (or the printed number), never estimated from position in the file. `verify_citations.py` strips the markers before scanning, so they do not disturb citation extraction. A `.txt` from before extract_text.py 1.4.0 has no markers (`"page_markers"` is absent from its `.extraction.json`): re-extract it.
+
    Exit codes:
    - **0:** usable text was extracted for all PDFs
    - **1:** one or more PDFs failed extraction entirely — mark those as `needs_visual_read: true` in the manifest
@@ -298,7 +300,7 @@ Two MCP servers are the primary source for authority lookup and verification. **
 - `verify_citation(query, expected_case_name="…")` → `found`, canonical case name, filing date, authoring justice, the full Redbook parallel-cite set, and a ready-to-paste `formatted` cite; catches wrong volume/page/year. With `expected_case_name`, flags name drift.
 - `verify_quotation(citation, quote)` → whether the quote is verbatim (whitespace/curly-quote/dash-tolerant), a word-level diff of any discrepancy, the closest actual text, and the pinpoint ¶.
 - `case_summary(citation)` → one-call front matter (caption, parallel cites, date, author, panel, voting record, disposition, ¶ count). **`disposition` and `syllabus_points` are derived/heuristic — verify against the opinion.**
-- `search_opinions(query, …)` → full-text search. `get_citing_opinions`, `more_like_this`, `check_treatment`, `get_subsequent_history` → the citator surface Agent F uses.
+- `search_opinions(query, date_from=None, date_to=None, author=None, limit=20)` → full-text search (AND / OR / NOT, quoted phrases), relevance-ranked. `search_faceted(query=None, case_type=None, disposition=None, date_from=None, date_to=None, …)` → the same with metadata filters; newest first when `query` is omitted, and `disposition` is a partial match ("REVERSED"). `search_by_case_type(case_type, date_from=None, date_to=None)` and `list_opinions_by_date(date_from, date_to)` → by classification or filing date. `get_citing_opinions`, `more_like_this`, `check_treatment`, `get_subsequent_history` → the citator surface Agent F uses.
 
 **ndlaw tools — statutes, rules, constitution, admin code** (this is the corpus a prior version of this skill wrongly declared out of scope):
 
@@ -318,13 +320,16 @@ Two MCP servers are the primary source for authority lookup and verification. **
 > **If `comparison_mode` is on** (Step 0, item 6 — rare), do not use the simultaneous
 > dispatch below. Follow `references/model-comparison.md` instead: each slot is
 > dispatched to three arms paired-parallel, slot by slot, and the Opus arm's output
-> is the one the memo is built from. Everything else in Phase 2 and Step 3.6 is
+> is the one the memo is built from. Everything else in Phase 2 and Steps 3.6–3.7 is
 > unchanged.
 
 Launch all applicable agents **simultaneously** using the Task tool (`subagent_type: general-purpose`). Each agent gets:
 
 - Paths to relevant `.txt` files (or PDF paths if `needs_visual_read`), each as its **exact filename** from the manifest — never a glob or a bare record number. If an agent must find record items itself, tell it to match `"R{n} - "*`, not `R{n}*` (see Step 0, item 3)
 - Focused extraction instructions
+- **The page-pinpoint note, verbatim, in every prompt that asks for record or brief pinpoints** (A, B, C1, C2, C3, G, H, and any targeted read):
+
+  > **Page pinpoints.** Each page of a `.txt` file opens with a line `[[page N]]`; N is the PDF page. For a record item, that N is the pinpoint: text under `[[page 12]]` of R45 is `R45:12`. For a brief, cite the page number **printed on the page**, which can differ from N; use the marker to find the page, then read its printed number. Take every pinpoint from the marker or the printed number. Never estimate a page from where a passage falls in the file. When a passage runs across a marker, cite both pages. If a file has no markers, say so in your report instead of guessing pages.
 - Expected output format (structured markdown)
 - The literal `VENV_PYTHON` path, if the agent may run any of this skill's scripts (see Step 0, **Python environment**)
 
@@ -391,7 +396,10 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 >
 > **Do not conclude that an issue was unpreserved.** The absence of a record citation in a brief is evidence about the brief, not about the record — the filing may exist and simply be uncited. Write "brief gives no record citation for where this was raised," never "this was not raised below." A later step searches the district court filings and makes that finding from the record.
 >
-> **Citation precision:** For every factual assertion, provide the record cite with pinpoint page (R##:page) and a short quote (≤ 15 words) identifying the relevant passage.
+> **8. Concessions and Limits on the Party's Own Position**
+> List every place the brief concedes a point, disclaims an argument, or states a limit on its own rule ("this doctrine does not apply when…", "we do not contend…", "even if…"). For each: brief page and ¶, and the sentence quoted exactly. Include concessions made in passing or in a footnote. Do not characterize an argument as a concession; if the brief does not give the point up in its own words, it is not one.
+>
+> **Citation precision:** For every factual assertion, provide the record cite with pinpoint page (R##:page) and a short quote (≤ 15 words) identifying the relevant passage. For every argument, give the brief page (printed number) and ¶ where it is made.
 >
 > Return only the structured extraction. Do not analyze or recommend.
 
@@ -445,7 +453,10 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 > **8. Factual Omissions**
 > List significant facts from the appellant's brief that the appellee does NOT address or dispute. Also list facts the appellee emphasizes that the appellant omitted.
 >
-> **Citation precision:** For every factual assertion, provide the record cite with pinpoint page (R##:page) and a short quote (≤ 15 words) identifying the relevant passage.
+> **9. Concessions and Limits on the Party's Own Position**
+> List every place the brief concedes a point, disclaims an argument, or states a limit on its own rule ("this doctrine does not apply when…", "we do not contend…", "even if…"). For each: brief page and ¶, and the sentence quoted exactly. Include concessions made in passing or in a footnote. Do not characterize an argument as a concession; if the brief does not give the point up in its own words, it is not one.
+>
+> **Citation precision:** For every factual assertion, provide the record cite with pinpoint page (R##:page) and a short quote (≤ 15 words) identifying the relevant passage. For every argument, give the brief page (printed number) and ¶ where it is made.
 >
 > Return only the structured extraction. Do not analyze or recommend.
 
@@ -453,21 +464,28 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 
 **Launch only if** a reply brief exists in the manifest.
 
-**Reads:** reply brief text
+**Reads:** the reply brief, **and the opening brief and the appellee's brief it answers.** Whether an argument is new in reply, or was dropped, is a comparison; an agent given only the reply cannot make it and will guess. With several appellants, pair each reply with its own party's opening brief.
 
 **Prompt template:**
 
 > **Reply Brief Analysis**
 >
-> Read: `[path to reply brief .txt or .pdf]`
+> Read all three, in full:
+>
+> - Reply brief: `[path to reply brief .txt or .pdf]`
+> - The same party's opening brief: `[path]`
+> - The appellee's brief the reply answers: `[path]`
+>
+> You are reporting on the **reply**. The other two are there so that every statement below about what is new, dropped, or conceded rests on a comparison you made, not on what the reply says about itself.
 >
 > Extract the following in structured markdown:
 >
-> - **New arguments or authorities** not in the opening brief — for each, cite the reply brief page and note that it was not raised in the opening
-> - **Concessions or abandoned points** — issues from the opening brief not defended in the reply
-> - **Clarifications** of appellant's/petitioner's position
-> - **New case citations** not in the opening brief
-> - **Responses to preservation/waiver challenges** — does the reply address appellee's claim that an issue wasn't preserved?
+> - **New arguments** in the reply that are not in the opening brief — for each, the reply page and ¶, and where in the opening brief you looked for it. Separate a genuinely new argument from a fair response to a point the appellee raised (cite the appellee's page it answers).
+> - **New authorities** not cited in the opening brief, with the proposition each is cited for.
+> - **Arguments from the opening brief the reply does not defend** after the appellee answered them — opening-brief page, appellee's answer page, and a note that the reply is silent.
+> - **Concessions and limits on the party's own position** — every place the reply concedes a point, disclaims an argument, or states a limit on its own rule ("this doctrine does not apply when…"). Page and ¶, sentence quoted exactly. Do not characterize an argument as a concession; if the reply does not give the point up in its own words, it is not one.
+> - **Clarifications or shifts** in the appellant's/petitioner's position between the opening brief and the reply.
+> - **Responses to preservation/waiver challenges** — does the reply address the appellee's claim that an issue wasn't preserved, and with what record citation?
 >
 > Return only the structured extraction. Do not analyze or recommend.
 
@@ -696,6 +714,8 @@ Collect results from all agents. Then:
 
 5. **Reply-Only Arguments:** From Agent C1, list arguments that appear in the reply but not in the opening brief. These may be improper new arguments — flag them.
 
+6. **Concessions:** Merge the concession lists from Agents A, B, and C1 into one table: party, brief page and ¶, the quoted sentence, and the issue it bears on. A concession often decides more than the argument around it — a party's stated limit on its own rule can be the opponent's best point — so carry each one into Step 3 for the issue it touches. Before relying on one in the memo, read the quoted sentence in its paragraph; an agent's label is not enough to call something a concession.
+
 **Fallback handling:** If any subagent fails or times out, read the relevant document(s) directly in main context and perform that analysis step here. If >50% of documents failed text extraction in Step 1, abandon the parallel approach entirely and fall back to sequential multimodal reads of the PDFs.
 
 ### Step 2.5: Essential-Documents Read Gate (blocking)
@@ -797,6 +817,7 @@ For each consolidated issue:
 1. **Determine correct standard of review** — adjudicate between the parties' positions using Agent D's precedent analysis (if available). If both sides cite the same standard, adopt it. If they disagree, assess which is correct based on the cited authorities.
 2. **Identify the strongest argument supporting the district court's ruling** — articulate the best case for affirmance with specific citations.
 3. **Identify the strongest counterargument** — the best case for the opposing position, with specific citations.
+3.5. **Apply the concessions (Step 2, table 6).** For each concession bearing on this issue, ask what follows from it under the conceding party's own theory, and whether the opponent used it. A concession the opponent did not exploit is still part of the analysis; say that the opponent did not rely on it.
 4. **Assess preservation from the Step 2.6 trace** — not from the briefs. State where the issue was raised below with a pinpoint cite to the filing or transcript page, or that the filings named in the trace were searched and it is not there, or that the record is incomplete as to it. If the parties dispute preservation, resolve the dispute against the trace, not against which brief is more confident. **A preservation conclusion sourced to a brief page is not a conclusion — it is the defect Step 2.6 exists to prevent.**
 
    **If `preservation_trace: unavailable`,** say so in this issue's preservation discussion and treat preservation as an open question — then **analyze the merits in full anyway.** An untraced non-preservation belief must not truncate the merits analysis; a false "unpreserved" that shortens an issue costs the Court more than a false "preserved," because it tells a justice the issue can be disposed of without reaching it. An untraced preservation doubt flags; it never disposes.
@@ -838,42 +859,113 @@ The subagent returns a condensed panel section. Insert it into the memo after th
 
 The citation rule permits — and often expects — the memo to cite controlling authority the parties missed (see Important Rules). This step is how that authority enters the draft: a grounded, bounded lookup in the ND corpus, run **before** drafting so the first draft is already complete. It is a synthesis-phase subagent (distinct from the Phase 2 extraction agents), launched after Step 3 framing because it needs the issues, the provisions that are points of decision, and the cases each side leans on.
 
-**The bounded triple — the ONLY three things Agent F looks for:**
+**The five categories — the ONLY things Agent F looks for:**
 
 1. **Controlling ND precedent the parties missed** on the dispositive question of an issue.
 2. **Negative treatment** (overruled, superseded, abrogated, limited, called into doubt) of a case **a party leans on**.
 3. **On-point ND construction of the statute or rule at issue** that the parties did not cite.
+4. **The Court's most recent statement of the standard of review or governing test** for each issue, when it is newer than the authority the parties cite for it. A standard restated or refined last year is the one the panel will write from; a brief citing a ten-year-old case for it is not wrong, but the memo should carry the current one.
+5. **The closest factual analog each way** on the dispositive question: the ND opinion nearest these facts that came out for the ruling under review, and the nearest that came out against it. One of each, when they exist.
 
-This is **not** a roving search for analogous cases, persuasive authority, or a literature review. If a candidate does not fall in the triple, it does not belong.
+Categories 4 and 5 were added after comparing eight memos against the Court's staff memos (November 2026). In five of the eight, staff cited a recent restatement of the standard or the closest decided case and the memo did not, because the lookup was anchored to the parties' own citations and capped at two or three results.
+
+This is still **not** a literature review. Persuasive authority from other courts, secondary sources, and cases that are merely on the same topic do not belong. If a candidate does not fall in one of the five, leave it out.
 
 **Four bounding rules (all apply):**
 
-- **Triggered, not blanket.** Run Agent F **only if** the ndlaw MCP is connected **and** Step 3 identified at least one of: a statute/rule that is a point of decision (→ triple #3), or a load-bearing case a party relies on (→ triple #1, #2). If neither, skip this step.
-- **Cap + clerk standard.** At most ~2–3 supplemental authorities per issue. The test is "would a careful clerk flag this to the justice?" — controlling, material, on the dispositive question. Reject merely analogous, cumulative, or tangential hits.
-- **MCP-grounded or it doesn't happen.** Every candidate must be **retrieved from the ndlaw MCP and actually read** (`search → read → cite`), never recalled from memory and then "verified." This step is **MCP-only**: no web fallback — open web search reintroduces the fabrication risk. If the ndlaw MCP is absent, skip the step entirely and note the limitation.
+- **Runs whenever the ndlaw MCP is connected.** Every issue has a standard of review, so category 4 always applies. Categories 1–3 and 5 apply to an issue when Step 3 identified a statute or rule that is a point of decision, or a load-bearing case a party relies on.
+- **Search widely, report narrowly.** The agent may search the corpus by topic, provision, case type, and date; that is how categories 4 and 5 are found. What it reports is capped: at most one authority per issue for category 4, two for category 5 (one each way), and two or three for categories 1–3 together. The test for 1–3 and 5 is "would a careful clerk flag this to the justice?" — controlling or closest, material, on the dispositive question. Reject cumulative or tangential hits.
+- **MCP-grounded or it doesn't happen.** Every candidate must be **retrieved from the ndlaw MCP and actually read** (`search → read → cite`), never recalled from memory and then "verified." Searching the corpus by topic is not recall: the fabrication risk comes from proposing a cite from memory, not from reading what a search returns. This step is **MCP-only**: no web fallback. If the ndlaw MCP is absent, skip the step entirely and note the limitation.
 - **Neutral presentation.** Supplemental authority is reported for what it holds. If it cuts against a party (including the party who would otherwise win), say so even-handedly; added authority is not advocacy.
 
-**How to invoke:** Launch one subagent (Task tool, `subagent_type: general-purpose`). **Copy the ndlaw tool signatures from the "Legal-Research MCP Servers" section into the prompt** (the subagent does not read this SKILL and needs the tool list) — but make clear this lookup is **MCP-only**: do not import the section's local-file/web fallback precedence here. Supply, per issue: the dispositive legal question, the provision(s) that are points of decision, the load-bearing cases each side relies on, and the brief-derived citation list (so the subagent can exclude what the parties already cited).
+**How to invoke:** Launch one subagent (Task tool, `subagent_type: general-purpose`), `description: "Supplemental ND authority lookup"`. **Copy the ndlaw tool signatures from the "Legal-Research MCP Servers" section into the prompt** (the subagent does not read this SKILL and needs the tool list) — but make clear this lookup is **MCP-only**: do not import the section's web fallback precedence here. Supply, per issue: the dispositive legal question; the standard of review each side asserts and the case each cites for it; the provision(s) that are points of decision, with the subsection; the load-bearing cases each side relies on; the case type (e.g., child support modification, post-conviction relief, administrative appeal); three or four sentences of the facts the issue turns on, with how the district court ruled; and the brief-derived citation list (so the subagent can exclude what the parties already cited).
 
 **Prompt template:**
 
 > **Supplemental Authority Lookup (bounded)**
 >
-> For each issue below, find ND authority the parties did **not** cite, limited strictly to these three categories. Use the ndlaw MCP **only** — search the corpus and read the opinion; never propose a cite from memory, and do not fall back to web search. If the ndlaw MCP is unavailable, return "MCP unavailable — no supplemental lookup performed" and stop.
+> For each issue below, find ND authority the parties did **not** cite, limited strictly to these five categories. Use the ndlaw MCP **only**. You may search the corpus freely — by topic, provision, case type, and date — but every authority you report must be one you retrieved and read in this session; never propose a cite from memory, and do not fall back to web search. If the ndlaw MCP is unavailable, return "MCP unavailable — no supplemental lookup performed" and stop.
 >
-> 1. **Controlling ND precedent the parties missed** on the dispositive question. Anchor the search to authority already in the case: `get_citing_opinions(<lead case the party cites>)` and/or `more_like_this(<lead case>)`, filtered to ND opinions that state or refine the controlling rule. Do not free-search topics.
+> 1. **Controlling ND precedent the parties missed** on the dispositive question. Start from authority already in the case — `get_citing_opinions(<lead case the party cites>)`, `more_like_this(<lead case>)` — then run `search_opinions` on the dispositive question in the Court's own vocabulary to catch a line of cases the parties' leads do not cite.
 > 2. **Negative treatment of a relied-on case:** for each load-bearing case a party cites, `check_treatment(<cite>)` and `get_subsequent_history(<cite>)`. Report only adverse treatment (overruled/superseded/abrogated/limited/doubted).
-> 3. **On-point ND construction of the statute/rule at issue:** `find_opinions_construing(<provision>)`; report ND opinions construing the same provision on the point in dispute.
+> 3. **On-point ND construction of the statute/rule at issue:** `get_notes_of_decisions(<provision>, subsection="<the subsection in dispute>")`, falling back to `find_opinions_construing(<provision>)`; report ND opinions construing the same provision on the point in dispute.
+> 4. **Most recent statement of the standard of review or governing test.** For each issue, find the Court's newest opinion stating the standard (or multi-part test) that governs it, in this case type. Use `search_opinions` or `search_faceted` with the standard's key phrase and `date_from` set three years back, newest first; `get_citing_opinions` on the case the parties cite for the standard, newest first, works too. Read the paragraph. Report it **only if** it is newer than every case the parties cite for that standard; say whether it restates the standard unchanged or adds, drops, or rewords a part, and quote the changed language. If the parties already cite the newest statement, say "current."
+> 5. **Closest factual analog each way.** Using the facts supplied for the issue, find the ND opinion closest on its facts in which the Court upheld a ruling like this one, and the closest in which it did not. `get_notes_of_decisions` on the provision and subsection (ordered by weight, then by recency) and `search_faceted` with a `disposition` filter are the efficient routes. Read enough of each to confirm the facts and the holding. Report at most one each way, with the two or three facts that make it close and the one that best distinguishes it. If nothing is close, say "none close" — do not stretch.
 >
-> **Exclude** anything already in this brief-derived citation list: [insert citations.json cites]. **Cap** at ~2–3 authorities per issue; include only what a careful clerk would flag to the justice — controlling and material, not merely analogous.
+> **Exclude** anything already in this brief-derived citation list: [insert citations.json cites]. **Report at most:** one authority per issue for category 4, two for category 5, and two or three for categories 1–3 together — only what a careful clerk would flag to the justice.
 >
-> **For each authority returned, give:** the issue it bears on; the citation; which triple category (1/2/3); the proposition it supports or the treatment it carries; a **pinpoint** (¶) you read (`get_pinpoint` / `verify_quotation`) confirming it; one line on **why it is material**; and confirmation it is **not** in the parties' briefs. If a category yields nothing material for an issue, say "none."
+> **For each authority returned, give:** the issue it bears on; the citation; which category (1–5); the proposition it supports or the treatment it carries; a **pinpoint** (¶) you read (`get_pinpoint` / `verify_quotation`) confirming it; one line on **why it is material**; and confirmation it is **not** in the parties' briefs. If a category yields nothing material for an issue, say "none."
+>
+> **End with a search log:** for each issue and category, the tool calls you ran and how many results you read. A category reported as "none" with no search behind it is not a finding.
 >
 > Return a structured list grouped by issue. Do not draft memo prose.
 
-**Use of the results in Step 4:** Incorporate each returned authority into the relevant issue's analysis, **tagged as the memo's addition** (in text or a parenthetical, e.g., "(not cited by the parties)"). These citations then flow through Step 7 (linking) and **trigger the mandatory Step 9 verification** (added authority must be verified with extra care). If Agent F returns nothing, the draft proceeds on the parties' authority alone — that is a normal outcome, not a failure.
+**Use of the results in Step 4:** Incorporate each returned authority into the relevant issue's analysis, **tagged as the memo's addition** (in text or a parenthetical, e.g., "(not cited by the parties)"). A category 4 authority goes in the issue's standard-of-review paragraph beside the parties' cite; if it changes the standard's wording, state the current wording. Category 5 authorities go in the Analysis, each on the side it supports, with the distinguishing fact. These citations then flow through Step 7 (linking) and **trigger the mandatory Step 9 verification** (added authority must be verified with extra care). If Agent F returns nothing, the draft proceeds on the parties' authority alone — that is a normal outcome, not a failure.
 
 **Degradation:** No ndlaw MCP → skip this step and note in the memo that supplemental-authority lookup was not run (corpus unavailable). Do not substitute open web search for the bounded corpus lookup.
+
+### Step 3.7: Questions the Parties Did Not Raise (Agent H — synthesis subagent)
+
+Everything before this step is built on the parties' framing: the issue list is the appellant's, the authorities are the briefs', and Agent F starts from both. A point no party raised cannot surface that way. In the November 2026 comparison with staff memos, the staff's best contributions were of exactly this kind: a procedural error in how the district court disposed of the case, a ground for affirmance the appellee never argued, and a governing provision of the same guideline that neither brief cited.
+
+This step looks for those, in four bounded categories, and reports them **separately from the assessment of the arguments the parties made.**
+
+**Launch condition:** always, in parallel with Agent F. With no ndlaw MCP, run categories (a) and (b) from the record alone and say that (c) and (d) were not run.
+
+**The four categories:**
+
+- **(a) What the governing procedure required.** Identify the procedural vehicle of the ruling under review (summary dismissal of a post-conviction application, denial of a Rule 60 motion, modification of child support or parenting time, an administrative appeal, a suppression ruling, and so on). Retrieve the statute or rule that governs that procedure and the ND cases stating what the district court must do and find. Check the order and the register of actions against them. Report any departure no party raised, and what the cases say about whether it is waived, harmless, or reversible without objection.
+- **(b) Grounds for affirmance not argued.** A ground the record supports though the district court did not rely on it and the appellee does not brief it. Start with arguments made below and rejected or left unaddressed that were not renewed on appeal (Step 2.6 Part 2, and Agent C2's list of the order's grounds), then anything the order's own findings would support.
+- **(c) Governing provisions not cited.** Read the sections and subsections around each provision in dispute — the rest of the section, the definitions, the neighboring sections of the chapter or guideline — and report any that these facts trigger and no brief cites.
+- **(d) First-impression questions.** Only when no ND authority decides the interpretive question on which an issue turns. Report where the provision came from (a uniform act, a model code, another state's statute, a federal rule) and how the courts construing that source text have divided. This is the one place authority from other courts enters the memo on its own motion.
+
+**Bounds:**
+
+- **At most two points per issue,** and only ones a careful clerk would raise with the justice: a point that could change the result or the scope of the remand. A defect that changes nothing is not reported.
+- **Jurisdiction is the exception to the cap.** A defect in subject-matter jurisdiction, appealability, or timeliness is always reported, in the memo proper, whether or not a party raised it.
+- **Retrieved and read, never recalled.** ND authority comes from the ndlaw MCP. For category (d) only, other-court authority comes from the CourtListener MCP, with the opinion read at the cited page. No open web search.
+- **Both sides of the point.** For each, state the best answer to it. The party it cuts against has not been heard.
+
+**How to invoke:** one subagent (Task tool, `subagent_type: general-purpose`), `description: "Questions not raised by the parties"`. Copy the "Legal-Research MCP Servers" tool signatures into the prompt. Supply: the order(s) on appeal by exact filename, with Agent C2's enumerated grounds; the record index; the master issue list with the dispositive question and provision for each; the case type and procedural vehicle; Step 2.6's Part 2 (arguments raised below and absent on appeal); and the brief-derived citation list.
+
+**Prompt template:**
+
+> **Questions the Parties Did Not Raise (bounded)**
+>
+> The briefs frame this appeal. Your job is to find what they left out, in four categories only. Read the order(s) on appeal yourself: `[paths]`. Record index: `[path]`. Every authority you report must be one you retrieved and read in this session — ND authority from the ndlaw MCP; for category (d) only, other courts' opinions from the CourtListener MCP. Never cite from memory. No web search.
+>
+> **Case type and procedural vehicle:** [e.g., "post-conviction relief; summary dismissal after the State answered"]
+>
+> **Issues, with the dispositive question and provision for each:** [list]
+>
+> **The order's grounds (from the order analysis):** [Agent C2's enumerated grounds]
+>
+> **Arguments raised below and not renewed on appeal:** [Step 2.6 Part 2]
+>
+> **(a) Required procedure.** Retrieve the statute or rule governing this procedural vehicle (`lookup_authority`, with `as_of_date` set to the date of the ruling) and the ND cases stating what the district court must do before ruling and what it must find (`get_notes_of_decisions`, `search_opinions`). Compare the order and the register of actions against those requirements, step by step. Report each departure no party raised: what was required, what happened, the record pinpoint, and what the cases say about waiver, harmlessness, or reversal without objection.
+>
+> **(b) Unargued grounds for affirmance.** Identify any ground the record supports for upholding the ruling that the court did not rely on and the appellee does not brief. Check first the arguments raised below and not renewed. For each: the ground, the record support with a pinpoint, the authority, and the best answer to it.
+>
+> **(c) Uncited governing provisions.** For each provision in dispute, read the whole section and its neighbors in the chapter or guideline (`lookup_authority` on the section and on adjacent sections; `get_provision_xrefs`). Report any provision these facts trigger that no brief cites: its text, why it applies, and what it would change.
+>
+> **(d) First impression.** For each issue, say whether an ND opinion decides the dispositive interpretive question (`get_notes_of_decisions` on the provision and subsection). Only if none does: report the provision's source from its history and source notes (`get_authority_history`), then search the CourtListener MCP for opinions construing the source text or materially identical text in other jurisdictions. Report how those courts divide, with one or two representative opinions each way that you read at the cited page.
+>
+> **Limits:** at most two points per issue, and only points that could change the result or the scope of a remand. Report every defect in jurisdiction, appealability, or timeliness regardless of that limit. If a category yields nothing for an issue, say "none" and name what you searched.
+>
+> **For each point, give:** the issue; the category; the point in one sentence; the record pinpoint; the authority with the ¶ or page you read; the best answer to it; and whether any party touched it below or on appeal (with the pinpoint if so).
+>
+> Return a structured list grouped by issue. Do not assess which party should prevail and do not draft memo prose.
+
+**Use of the results in Step 4:**
+
+- Each point goes in a short paragraph at the end of the affected issue's Analysis, opening with the bold label **Not raised by the parties:**. State the point, its support, and the best answer to it.
+- **It does not move the strength assessment or its confidence level.** The assessment is of the arguments as the parties presented them. State separately, in one sentence, how the point would bear on the issue if the Court reached it. A memo that rates an issue "close" on the strength of an argument no party made tells the reader the briefing is closer than it is.
+- Say that the party the point cuts against has not addressed it, and add a question for oral argument that would let that party answer.
+- A jurisdictional defect is not confined to that paragraph: it goes in BACKGROUND and ¶1 as well.
+- Authority added here is added authority: tagged, linked in Step 7, and verified in the mandatory Step 9.
+- If Agent H returns nothing, the memo says nothing. Do not write "no unraised issues were found."
+
+**If Agent H fails or times out,** proceed without it and say in the Step 10 report that the step did not complete. It supplements the analysis; unlike the preservation trace, the memo is not wrong without it.
 
 ### Step 4: Generate the Memo
 
@@ -911,7 +1003,8 @@ Write the complete bench memo in markdown per `memo-format.md`:
    - Appellee's arguments with citations
    - Sub-arguments (A, B, C) as needed
    - Analysis and assessment — tracking the court's actual grounds; where a threshold ground is dispositive, you may note that alternative grounds need not be reached rather than developing each at equal length
-   - Any **supplemental authority from Step 3.6 (Agent F)** bearing on the issue, woven into the analysis and **tagged as the memo's addition** ("(not cited by the parties)")
+   - Any **supplemental authority from Step 3.6 (Agent F)** bearing on the issue, woven into the analysis and **tagged as the memo's addition** ("(not cited by the parties)") — a newer statement of the standard beside the parties' cite in the standard-of-review paragraph; the closest analog each way in the Analysis
+   - Any **point from Step 3.7 (Agent H)**, in a closing paragraph labeled **Not raised by the parties:**, kept apart from the strength assessment
 6. **CONCLUSION** — If `strength_mode` (default), restate each issue's strength assessment with its confidence level and the qualifications that bear on it, followed by any suggested questions for oral argument on close issues. Otherwise, summarize the key analytical considerations for each issue without assessing which side is stronger. If any pending motions were listed (item 4.5), restate in one sentence that they await resolution with the merits. If the docket shows oral argument was waived, present any suggested questions conditionally ("if argument is ordered").
 
 ### Step 5: Self-Review
@@ -930,7 +1023,10 @@ Review the memo against this checklist before presenting:
 - [ ] Paragraph numbering [¶1], [¶2], etc. is sequential throughout
 - [ ] Every fact in BACKGROUND has a record citation
 - [ ] Each issue section has a standard of review with case authority
-- [ ] **Any supplemental authority added beyond the briefs (Step 3.6) is tagged as the memo's addition, presented neutrally, and verified via the mandatory Step 9** — or none was added
+- [ ] **Any supplemental authority added beyond the briefs (Steps 3.6 and 3.7) is tagged as the memo's addition, presented neutrally, and verified via the mandatory Step 9** — or none was added
+- [ ] **Each standard of review cites the Court's most recent statement of it** where Step 3.6 found one newer than the parties' authority
+- [ ] **Every point from Step 3.7 sits under "Not raised by the parties:"**, states the best answer to it, and does not move any strength assessment or confidence level; a jurisdictional defect is also in BACKGROUND and ¶1 — or Step 3.7 returned none
+- [ ] **Every concession the memo relies on is quoted from the brief with its page**, and was read in context, not taken from an agent's label
 - [ ] Both sides' arguments are fairly presented with citations
 - [ ] Disputed facts are noted inline in BACKGROUND with both versions and cites
 - [ ] Preservation is addressed for each issue (or noted as not at issue), grounded in the Step 2.6 trace
@@ -977,7 +1073,7 @@ Audit the finished markdown memo with the jetredline skill, then feed its findin
 >
 > - Draft (markdown): `{case_number}_memo.md`
 > - Document type: memo. Output: analysis-only; **write no files**; return results to me inline.
-> - Briefs/record (for Pass 4 fact-check and Pass 6 brief-matching): `[brief/record .pdf paths]`. **Text extractions already exist** as `[corresponding .txt paths]` — use them; do **not** re-run pdftotext.
+> - Briefs/record (for Pass 4 fact-check and Pass 6 brief-matching): `[brief/record .pdf paths]`. **Text extractions already exist** as `[corresponding .txt paths]` — use them; do **not** re-run pdftotext. Each page of a `.txt` opens with a `[[page N]]` line (N = PDF page): check record page pinpoints against those markers, and brief pinpoints against the page number printed on the page.
 > - Run passes **1, 2, 3C, 4, 5, 6**. **Skip Pass 3A/3B** (citation verification is handled separately). **Skip readability metrics** in Pass 5.
 > - Preserve all markdown link syntax; never edit a URL.
 > - Return exactly two parts per jetredline's audit-mode contract: (1) a ```json `edits[]` block of style `replace` edits, then (2) a "Substantive Concerns" markdown section (Jurisdiction, Fact-Check, Brief Coverage, Analytical Rigor, Negative Treatment, Style Notes).
@@ -1179,6 +1275,7 @@ These strategies make it affordable to read the **whole essential set** thorough
 - **Preservation is a record fact, never a brief fact.** Never conclude that an issue was unpreserved, waived, or first raised on appeal from the appellate briefs. A brief's failure to cite where an argument was raised is evidence about the brief, not the record — the filing may exist and simply be uncited. Search the district court filings (Step 2.6) and cite what you find, or state that you searched and name what you searched, or state that the record is incomplete. The appellant bears the burden of establishing preservation and of providing an adequate record, so a searched-and-absent finding may be resolved against the appellant — but only after the search.
 - **Write tight.** Read everything essential, then recount only what the issues require. ~8–12 pages is typical; prune unnecessary facts; over 18 pages must be justified by multiple or particularly complex issues.
 - **Never fabricate citations; verify every citation.** Cite a case, statute, or rule only after confirming it exists and says what it is cited for — via the ndlaw MCP, the CourtListener MCP, or another authoritative source. This is an anti-fabrication and verification rule, **not** a briefs-only rule. The memo may and often should cite relevant authority the parties did not cite: identifying on-point cases, statutes, or rules the parties missed is part of assisting the Court in applying the correct law consistent with its own precedent, regardless of what the parties briefed. When citing authority neither party cited, verify it with extra care and make clear (in text or a parenthetical) that it was not cited by the parties, so the reader knows it is the memo's addition.
+- **Assess the arguments the parties made; report the rest separately.** A point no party raised (Step 3.7) goes under its own label with the best answer to it, and never raises or lowers a strength assessment. The party it cuts against has not been heard on it.
 - **Never use placeholder brackets** like [Date], [page], [County]. If information is unavailable, omit it or write "not specified in the record."
 - **Be neutral; never recommend a disposition.** Present both sides fairly before offering analysis. The memo never states or implies a recommended disposition (no affirm/reverse/remand recommendation; never that the Court should rule a particular way) in any mode. In `strength_mode` (default), it may assess which side has the stronger argument and how well each position fits the text, precedent, and established interpretive principles — always with explicit qualifications, hedging, and confidence levels, and always leaving the disposition to the Court. In neutral mode it presents the strongest arguments for each position and leaves the assessment to the reader.
 - **Record citations are mandatory** for every factual assertion in BACKGROUND.

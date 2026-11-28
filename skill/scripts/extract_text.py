@@ -16,6 +16,7 @@ Usage:
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 # --- Quality thresholds ---
 GOOD_WPL = 5.0  # words/line: stop immediately
@@ -82,6 +83,18 @@ def _marker_timeout(page_count: int) -> int:
     if page_count <= 0:
         return 300  # unknown page count: conservative default
     return min(MARKER_BASE_OVERHEAD + MARKER_PER_PAGE * page_count, MARKER_TIMEOUT_CAP)
+
+
+# --- Page markers ---
+
+# One line per page in the written .txt. verify_citations.py strips these
+# before scanning (a marker between "2025 ND" and "127" would otherwise defeat
+# jetcite's page-break rejoin), so keep the two definitions in step.
+PAGE_MARKER_RE = re.compile(r"^\[\[page \d+\]\]\n", re.MULTILINE)
+
+
+def page_marker(page_num: int) -> str:
+    return f"[[page {page_num}]]"
 
 
 # --- Per-page quality ---
@@ -144,6 +157,20 @@ class ExtractionResult:
     @property
     def full_text(self) -> str:
         return "\n".join(p.text for p in self.pages)
+
+    @property
+    def marked_text(self) -> str:
+        """Full text with a ``[[page N]]`` line opening each page.
+
+        N is the 1-indexed PDF page, which is the page a record pinpoint
+        (``R45:12``) names. Without the markers a reader of the .txt cannot
+        tell where a page starts and has to guess every page pinpoint.
+        Removing each marker line (see ``PAGE_MARKER_RE``) gives back
+        ``full_text`` exactly, so citation scanning is unaffected.
+        """
+        return "\n".join(
+            f"{page_marker(p.page_num)}\n{p.text}" for p in self.pages
+        )
 
     @property
     def total_chars(self) -> int:
@@ -492,7 +519,8 @@ def _print_result_summary(result: ExtractionResult) -> None:
     print(f"{', '.join(parts)} — {status}")
 
 
-def process_pdf(pdf_path: Path, verbose: bool = True) -> bool:
+def process_pdf(pdf_path: Path, verbose: bool = True,
+                page_markers: bool = True) -> bool:
     """Extract text from a PDF. Returns True if usable text was produced."""
     txt_path = pdf_path.with_suffix(".txt")
 
@@ -506,7 +534,10 @@ def process_pdf(pdf_path: Path, verbose: bool = True) -> bool:
             print(f"  All extractors failed — needs visual read")
         return False
 
-    txt_path.write_text(result.full_text, encoding="utf-8")
+    txt_path.write_text(
+        result.marked_text if page_markers else result.full_text,
+        encoding="utf-8",
+    )
 
     if verbose:
         label = "good" if result.is_good else "marginal (best available)"
@@ -528,6 +559,7 @@ def process_pdf(pdf_path: Path, verbose: bool = True) -> bool:
         "avg_words_per_line": round(result.avg_wpl, 1),
         "quality": "good" if result.is_good else "marginal",
         "image_pdf": image_pdf,
+        "page_markers": page_markers,
         "visual_read_pages": result.visual_read_pages,
         "visual_read_ranges": result.visual_read_ranges(),
     }
@@ -548,6 +580,11 @@ def main():
     )
     parser.add_argument(
         "--quiet", "-q", action="store_true", help="Suppress progress output"
+    )
+    parser.add_argument(
+        "--no-page-markers",
+        action="store_true",
+        help="Write the .txt without the [[page N]] line that opens each page",
     )
     args = parser.parse_args()
 
@@ -572,7 +609,8 @@ def main():
         if not pdf_path.suffix.lower() == ".pdf":
             print(f"Warning: {pdf_path} does not have .pdf extension", file=sys.stderr)
 
-        success = process_pdf(pdf_path, verbose=verbose)
+        success = process_pdf(pdf_path, verbose=verbose,
+                              page_markers=not args.no_page_markers)
         if not success:
             any_failed = True
 

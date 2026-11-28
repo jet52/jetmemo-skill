@@ -55,6 +55,18 @@ except ImportError as e:
 # Public API
 # ---------------------------------------------------------------------------
 
+# extract_text.py opens each page of a .txt with a "[[page N]]" line. Remove
+# them before scanning: a marker sitting between "2025 ND" and "127" would
+# keep jetcite from rejoining a cite split across a page break. Removing the
+# whole line restores the unmarked text exactly. Keep in step with
+# PAGE_MARKER_RE in extract_text.py.
+_PAGE_MARKER_RE = re.compile(r"^\[\[page \d+\]\]\n", re.MULTILINE)
+
+
+def strip_page_markers(text: str) -> str:
+    return _PAGE_MARKER_RE.sub("", text)
+
+
 def scan_citations(text: str, include_pin_cites: bool = True) -> list[dict]:
     """Scan text for all citations. Returns legacy-format dicts.
 
@@ -69,6 +81,7 @@ def scan_citations(text: str, include_pin_cites: bool = True) -> list[dict]:
     the citation retrieve the text themselves (ndlaw MCP for North Dakota
     authority, the CourtListener MCP or WebFetch on the URL otherwise).
     """
+    text = strip_page_markers(text)
     citations = scan_text(text, include_pin_cites=include_pin_cites)
 
     entries = [to_legacy_dict(c) for c in citations]

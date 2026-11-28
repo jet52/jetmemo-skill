@@ -31,7 +31,7 @@ Otherwise, state the central question or tension.}
 
 ## I. {First Issue Statement}
 
-[¶N+1] {Standard of review with case authority from the briefs.}
+[¶N+1] {Standard of review with case authority.}
 
 [¶N+2] {Appellant's arguments with citations to briefs and record.}
 
@@ -159,10 +159,11 @@ Each must include:
    
    If disputed, note both sides' positions — then resolve the dispute against the trace, not against the briefs. **Never write that the brief "identifies no" or "does not cite" a filing** as though it were a finding about the record; see the Essential-Documents Rule's subject-substitution and negative-proof rules. May be omitted only when preservation is genuinely not at issue (e.g., a pure legal question decided on a dispositive motion).
 2. **Scope of review** *(when applicable)* — any argument raised below and abandoned on appeal that bears on this issue, with the pinpoint where it was raised (Step 2.6 Part 2). One sentence. It sits here because it goes to what the appellant has brought before the Court, and whether an unchallenged ground of the district court's decision still stands.
-3. **Standard of review** — with specific case authority from the briefs
+3. **Standard of review** — with specific case authority: the parties', plus the Court's most recent statement of the standard when Step 3.6 finds one newer than what they cite (tagged "(not cited by the parties)")
 4. **Appellant's arguments** — with citations to briefs and record
 5. **Appellee's arguments** — with citations to briefs and record
 6. **Analysis** — strongest argument for the district court's ruling, then strongest counterargument, then assessment. If `strength_mode` (default), add the strength assessment with its confidence level; never a recommended disposition.
+7. **Not raised by the parties** *(when Step 3.7 returns a point)* — a closing paragraph with that bold label: the point, its record and authority support, the best answer to it, and one sentence on how it would bear on the issue if the Court reached it. It stays out of the strength assessment and its confidence level, which rate the arguments as the parties presented them.
 
 Template:
 
@@ -192,6 +193,10 @@ was raised. Omit if the trace found none.}
 Then the strongest counterargument. Then assessment. If strength_mode (default),
 state which side is stronger with a confidence level and qualifications;
 never a recommended disposition.}
+
+[¶N+6] **Not raised by the parties:** {Optional — only when Step 3.7 returns
+a point. The point, its support, the best answer to it, and how it would bear
+on the issue if reached. No effect on the assessment above.}
 ```
 
 #### Interpretive Panel Section (Optional)
@@ -227,8 +232,8 @@ The panel section does not receive a paragraph number — it is a supplementary 
 #### CONCLUSION
 
 - 1-2 paragraphs maximum
-- Restate the bottom line for each issue
-- Bold the overall recommendation
+- Restate each issue's strength assessment with its confidence level (or, in neutral mode, the key considerations)
+- State no recommended disposition, and bold none
 
 ### What to Avoid
 
