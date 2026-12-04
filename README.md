@@ -126,7 +126,7 @@ jetmemo-skill/
 └── skill/
     ├── SKILL.md
     ├── lib/
-    │   └── jetcite/          ← bundled citation library (v2.10.3)
+    │   └── jetcite/          ← bundled citation library (v3.1.0)
     │       ├── models.py     ← citation data models
     │       ├── scanner.py    ← regex-based citation extraction
     │       ├── resolver.py   ← URL resolution engine
@@ -223,7 +223,7 @@ search URL rather than the direct source.
 | Dependency | Purpose | Required? |
 |-----------|---------|-----------|
 | pypdf, pdfplumber, python-docx | PDF extraction, packet splitting, .docx output | Required; installed into the skill venv automatically |
-| [jetcite](https://github.com/jet52/jetcite) v2.10.3 | Citation extraction and URL resolution | Bundled |
+| [jetcite](https://github.com/jet52/jetcite) v3.1.0 | Citation extraction and URL resolution | Bundled |
 | [ndlaw](https://ndlaw.org) | ND primary law — cases, statutes, rules, constitution, admin code | Strongly recommended |
 | [CourtListener MCP](https://www.courtlistener.com/) | Non-ND case law | Recommended |
 | [jetpanel](https://github.com/jet52/jetpanel) | Multi-perspective interpretive analysis | Optional |

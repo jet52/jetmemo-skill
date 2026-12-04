@@ -228,8 +228,8 @@ def _name_keys(name: str) -> set[str]:
 
     Keys: the whole name, then for each party (either side of " v. ") the
     party itself plus its first and last words when they are plausible
-    surnames (≥3 chars). "Goss Int'l Corp. v. Man Roland" answers to
-    "goss"; the second party matters for criminal captions — the Bluebook
+    surnames (≥3 chars). "Harlow Mills, Inc. v. Brandt Werke" answers to
+    "harlow"; the second party matters for criminal captions — the Bluebook
     short form of "State v. Gonzalez" is "Gonzalez" — and individual
     parties shorten to the surname, i.e. the last word ("LaNora R.
     Himmerick" → "himmerick"). False-positive control stays on the pin
@@ -360,41 +360,53 @@ _QUOTE_OPEN = "“"   # “
 _QUOTE_CLOSE = "”"  # ”
 
 
+# A markdown block-quote line: ">" after at most three spaces of indent.
+_BLOCKQUOTE_LINE_RE = re.compile(r" {0,3}>")
+
+
 def _quoted_spans(text: str) -> list[tuple[int, int]]:
-    """Spans of double-quoted matter, sorted by position.
+    """Spans of quoted matter, sorted by position and non-overlapping.
 
     A citation inside quoted text is part of the quotation, not a citation
     by the author — it must not capture a following ``Id.`` (Bluebook: id.
     tracks the author's own citation sequence; quoted citations are why
     "(citations omitted)" exists).
 
-    Pairing is per line: extract_text.py emits one paragraph per line, and
-    the Bluebook multi-paragraph quotation convention re-opens each
-    paragraph with ``“`` while closing only the last — so an opening quote
-    with no close before the line break extends its span to the line end.
-    A ``“`` inside an open span and a stray ``”`` with no open are ignored.
+    Two kinds of quoted matter are recognized:
 
-    Known gap: indented block quotes carry no quotation marks and survive
-    extraction as plain text, so they are invisible here. The page-pin type
-    guard in _resolve_pin_cites covers part of that; full coverage needs
-    blockquote markers from extract_text.
+    * Double-quoted runs. Pairing is per line: extract_text.py emits one
+      paragraph per line, and the Bluebook multi-paragraph quotation
+      convention re-opens each paragraph with ``“`` while closing only the
+      last — so an opening quote with no close before the line break extends
+      its span to the line end. A ``“`` inside an open span and a stray ``”``
+      with no open are ignored.
+    * Block quotes. An indented block quote carries no quotation marks, so
+      the caller must mark it: a line that begins with the markdown
+      block-quote prefix ``>`` is quoted from its first character to its
+      end. jetredline's extract_text.py emits that prefix for block-quote
+      paragraphs of a .docx. Text with no such markers (a PDF's text layer,
+      plain text) gets no block-quote spans; there the page-pin type guard
+      in _resolve_pin_cites is the only protection.
     """
     spans: list[tuple[int, int]] = []
-    open_pos: int | None = None
-    for i, ch in enumerate(text):
-        if ch == "\n":
+    pos = 0
+    for line in text.split("\n"):
+        end = pos + len(line)
+        if _BLOCKQUOTE_LINE_RE.match(line):
+            spans.append((pos, end))
+        else:
+            open_pos: int | None = None
+            for i, ch in enumerate(line, pos):
+                if ch == _QUOTE_OPEN:
+                    if open_pos is None:
+                        open_pos = i
+                elif ch == _QUOTE_CLOSE:
+                    if open_pos is not None:
+                        spans.append((open_pos, i + 1))
+                        open_pos = None
             if open_pos is not None:
-                spans.append((open_pos, i))
-                open_pos = None
-        elif ch == _QUOTE_OPEN:
-            if open_pos is None:
-                open_pos = i
-        elif ch == _QUOTE_CLOSE:
-            if open_pos is not None:
-                spans.append((open_pos, i + 1))
-                open_pos = None
-    if open_pos is not None:
-        spans.append((open_pos, len(text)))
+                spans.append((open_pos, end))
+        pos = end + 1
     return spans
 
 
@@ -710,7 +722,7 @@ def _resolve_pin_cites(
                 vr = (pin.components["volume"], pin.components["reporter"])
                 parent = nearest_preceding(by_vol_rep.get(vr, []), start)
             # Shape 2: pick up the short-form case name preceding the pin
-            # ("Goss, 491 F.3d at 363") — diagnostic, not used for linking.
+            # ("Harlow, 512 F.3d at 363") — diagnostic, not used for linking.
             name = extract_antecedent_name(text, start)
             if name and len(name.split()) <= 2:
                 pin.antecedent_name = name
@@ -884,8 +896,8 @@ def scan_text(
     If resolve is True (default), resolves ndcourts.gov search URLs to
     direct opinion PDF URLs via HTTP.
 
-    If include_pin_cites is True, Bluebook short forms ("491 F.3d at 363",
-    "Goss at 363", "Id. ¶ 14", bare "Rule 60(b)") are returned as
+    If include_pin_cites is True, Bluebook short forms ("512 F.3d at 363",
+    "Harlow at 363", "Id. ¶ 14", bare "Rule 60(b)") are returned as
     additional entries with
     ``is_pin_cite=True``, linked to their parent full cite via
     ``parent_normalized`` (None when unresolved) and inheriting the parent's
