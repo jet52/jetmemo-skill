@@ -89,6 +89,7 @@ The provenance footer (the final italic line) is **stamped automatically by `scr
 - Major sections in **ALL CAPS**: `## BACKGROUND`, `## CONCLUSION`
 - Issue headings use **Roman numerals**: `## I.`, `## II.`, `## III.`
 - Sub-arguments use **letters**: `### A.`, `### B.`, `### C.`
+- A label below that level (a party name over its list in the citation appendix, "Cases" / "Statutes and rules") is a real `####` heading, never a line of bold text standing alone. A bold run-in label that opens a paragraph (**Not raised by the parties:**) is fine.
 
 ### Strength assessment (strength_mode, default)
 

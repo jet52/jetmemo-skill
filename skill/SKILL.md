@@ -1211,6 +1211,8 @@ ND web-fallback: [Agent D's note — "All ND cites via MCP," or the list of ND c
 - [list any citations that could not be confirmed]
 ```
 
+To group a list in this appendix (by party, or cases apart from statutes), label each group with a `####` heading (`#### Cases`, `#### {Party}`), not a bold-only line. `memo_to_docx.py` renders `####` as a bold, unnumbered label.
+
 The script's own URL/unresolved counts describe URL *resolution* and are separate from the Lookup Methods tally, which reflects where Agent D actually retrieved each opinion (MCP or web). Record citations (R##) reference the appellate record and are not checked by the script.
 
 ### Step 10: Stamp Provenance Footer (final step)

@@ -445,6 +445,8 @@ def classify_line(line):
     stripped = line.strip()
     if not stripped:
         return "blank", stripped
+    if stripped.startswith("#### "):
+        return "h4", stripped[5:]
     if stripped.startswith("### "):
         return "h3", stripped[4:]
     if stripped.startswith("## "):
@@ -668,6 +670,17 @@ def convert(md_path, docx_path):
         if line_type == "h3":
             p = doc.add_paragraph(style="Heading 3")
             add_formatted_runs(p, strip_heading_number(content))
+            in_quick_ref = False
+            i += 1
+            continue
+
+        if line_type == "h4":
+            # Run-in label below the numbered outline (party names in the
+            # citation appendix, "Delegated passes"): bold, unnumbered.
+            p = doc.add_paragraph(style="Main Body Text")
+            _suppress_numbering(p)
+            p.paragraph_format.space_after = NORMAL_SPACE_AFTER
+            add_formatted_runs(p, content, bold=True)
             in_quick_ref = False
             i += 1
             continue
