@@ -147,7 +147,7 @@ jetmemo-skill/
         ├── md_tidy.py        ← blank lines around lists/headings/tables (Step 10)
         ├── memo_to_docx.py
         ├── provenance.py     ← model/version/date stamp on the finished memo
-        ├── splitmarks.py     ← record-packet splitter (v2.2.0)
+        ├── splitmarks.py     ← record-packet splitter (v2.2.1)
         ├── textquality.py    ← text-layer scorer behind `--check-text`
         └── verify_citations.py
 ```
