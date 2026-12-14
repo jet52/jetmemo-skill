@@ -14,8 +14,10 @@ CHECKMODEL_SRC := ../jetredline/skills/jetredline/check_model.py
 CHECKMODEL_DEST := skill/scripts/check_model.py
 BOOTSTRAP_SRC := ../jetredline/skills/jetredline/bootstrap_env.py
 BOOTSTRAP_DEST := skill/bootstrap_env.py
+READINGORDER_SRC := ../jetredline/skills/jetredline/reading_order.py
+READINGORDER_DEST := skill/scripts/reading_order.py
 
-.PHONY: package package-plugin package-all clean install test release check-assets vendor-jetcite vendor-splitmarks vendor-textquality vendor-citestyle vendor-checkmodel vendor-bootstrap drift-check version-check
+.PHONY: package package-plugin package-all clean install test release check-assets vendor-jetcite vendor-splitmarks vendor-textquality vendor-citestyle vendor-checkmodel vendor-bootstrap vendor-readingorder drift-check version-check
 .PHONY: build-skill build-plugin
 
 # Public targets clean first, then delegate. package-all cleans once so the
@@ -140,6 +142,14 @@ vendor-checkmodel:
 	cp $(CHECKMODEL_SRC) $(CHECKMODEL_DEST)
 	@echo "Vendored check_model.py from $(CHECKMODEL_SRC)"
 
+# Per-page reading order for pdftotext. Canonical copy lives in jetredline;
+# extract_text.py imports it from beside itself, and jetchron vendors both.
+# Without it, scanned-transcript pages extract with their words scrambled.
+vendor-readingorder:
+	@test -f $(READINGORDER_SRC) || (echo "FAIL: reading_order source not found at $(READINGORDER_SRC)" && exit 1)
+	cp $(READINGORDER_SRC) $(READINGORDER_DEST)
+	@echo "Vendored reading_order.py from $(READINGORDER_SRC)"
+
 # Fail if a vendored copy has drifted from its canonical source repo.
 # Tolerant of canonical being absent (e.g. on an install-only machine).
 drift-check:
@@ -179,6 +189,12 @@ drift-check:
 	else \
 	  echo "bootstrap_env: canonical repo not present ($(BOOTSTRAP_SRC)); skipping drift check."; \
 	fi
+	@if [ -f $(READINGORDER_SRC) ]; then \
+	  cmp -s $(READINGORDER_SRC) $(READINGORDER_DEST) || { echo "DRIFT: $(READINGORDER_DEST) differs from canonical $(READINGORDER_SRC) — run 'make vendor-readingorder'"; exit 1; }; \
+	  echo "reading_order: in sync with canonical."; \
+	else \
+	  echo "reading_order: canonical repo not present ($(READINGORDER_SRC)); skipping drift check."; \
+	fi
 
 clean:
 	rm -f $(SKILL_NAME)-skill*.zip $(SKILL_NAME)-plugin*.zip
@@ -195,6 +211,7 @@ test: drift-check version-check
 	@test -f skill/scripts/splitmarks.py || (echo "FAIL: skill/scripts/splitmarks.py missing" && exit 1)
 	@test -f skill/scripts/textquality.py || (echo "FAIL: skill/scripts/textquality.py missing — run 'make vendor-textquality'" && exit 1)
 	@test -f skill/scripts/check_model.py || (echo "FAIL: skill/scripts/check_model.py missing — run 'make vendor-checkmodel'" && exit 1)
+	@test -f skill/scripts/reading_order.py || (echo "FAIL: skill/scripts/reading_order.py missing — run 'make vendor-readingorder'" && exit 1)
 	@test -d skill/lib/jetcite || (echo "FAIL: skill/lib/jetcite/ missing — run 'make vendor-jetcite'" && exit 1)
 	@test -f install.py || (echo "FAIL: install.py missing" && exit 1)
 	@test -f README.md || (echo "FAIL: README.md missing" && exit 1)

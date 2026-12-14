@@ -9,6 +9,13 @@ extractor based on text-bearing pages. Pages with little or no text
 Writes the best extraction to <file>.txt. Exits 0 if usable text was
 extracted, 1 if all extractors produced poor output (needs visual read).
 
+pdftotext pages that poppler's layout analysis shatters into one flow per
+word (a scanned transcript under an OCR layer) are read in stored order with
+``pdftotext -raw`` instead, via reading_order.py beside this script. Without
+that, such a page keeps its words but loses its phrases, and a quotation
+search against it fails. The pages so read are listed in the sidecar JSON
+as ``reordered_pages``.
+
 Usage:
     python3 extract_text.py <file>.pdf [<file2>.pdf ...]
     python3 extract_text.py --list-extractors
@@ -25,7 +32,34 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-__version__ = "1.4.0"
+def _load_reading_order():
+    """reading_order.py, vendored beside this script, or None.
+
+    Loaded by path as a fallback so it is found even under ``python3 -I``,
+    which leaves the script's own directory off sys.path. Without it,
+    extraction falls back to plain pdftotext order.
+    """
+    try:
+        import reading_order as mod
+        return mod
+    except ImportError:
+        pass
+    path = Path(__file__).resolve().parent / "reading_order.py"
+    if not path.is_file():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("reading_order", path)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:  # pragma: no cover - a damaged copy
+        return None
+    return mod
+
+
+reading_order = _load_reading_order()
+
+__version__ = "1.5.0"
 
 # --- Quality thresholds ---
 GOOD_WPL = 5.0  # words/line: stop immediately
@@ -134,6 +168,8 @@ class PageScore:
 class ExtractionResult:
     extractor: str
     pages: list[PageScore]
+    # 1-indexed pages read in stored order (see reading_order.py).
+    reordered_pages: list[int] = field(default_factory=list)
 
     @property
     def text_pages(self) -> list[PageScore]:
@@ -283,6 +319,23 @@ def _score_page(page_num: int, text: str) -> PageScore:
 
 
 def _extract_pdftotext(pdf_path: Path) -> list[str] | None:
+    """Poppler pdftotext CLI, one string per page."""
+    return _pdftotext_ordered(pdf_path)[0]
+
+
+def _pdftotext_ordered(pdf_path: Path) -> tuple[list[str] | None, list[int]]:
+    """(pages, reordered): pdftotext text, with the pages poppler shatters
+    read in stored order. ``reordered`` lists those pages, 1-indexed."""
+    if reading_order is None or not shutil.which("pdftotext"):
+        return _pdftotext_plain(pdf_path), []
+    got = reading_order.read_pages(pdf_path, timeout=120)
+    if got is None:
+        return None, []
+    pages, reordered = got
+    return (pages or None), reordered
+
+
+def _pdftotext_plain(pdf_path: Path) -> list[str] | None:
     """Poppler pdftotext CLI. Split pages on form feed characters."""
     pdftotext = shutil.which("pdftotext")
     if not pdftotext:
@@ -481,7 +534,13 @@ def extract_pdf(
             end = "\n" if name == "marker" else " "
             print(f"  Trying {name}...", end=end, flush=True)
 
-        page_texts = func(pdf_path, verbose=verbose) if name == "marker" else func(pdf_path)
+        reordered: list[int] = []
+        if name == "marker":
+            page_texts = func(pdf_path, verbose=verbose)
+        elif name == "pdftotext":
+            page_texts, reordered = _pdftotext_ordered(pdf_path)
+        else:
+            page_texts = func(pdf_path)
 
         if page_texts is None:
             if verbose:
@@ -489,7 +548,8 @@ def extract_pdf(
             continue
 
         pages = [_score_page(i + 1, text) for i, text in enumerate(page_texts)]
-        result = ExtractionResult(extractor=name, pages=pages)
+        result = ExtractionResult(extractor=name, pages=pages,
+                                  reordered_pages=reordered)
 
         if verbose:
             _print_result_summary(result)
@@ -547,6 +607,10 @@ def process_pdf(pdf_path: Path, verbose: bool = True,
         if vr:
             print(f"  Visual read needed for pages: {vr}")
 
+        if result.reordered_pages and reading_order is not None:
+            print(f"  Read in stored order (layout analysis shattered them): "
+                  f"pages {reading_order.page_ranges(result.reordered_pages)}")
+
         print(f"  Wrote {txt_path.name}")
 
     # Write a sidecar JSON with per-page quality info for the orchestrator
@@ -562,6 +626,7 @@ def process_pdf(pdf_path: Path, verbose: bool = True,
         "page_markers": page_markers,
         "visual_read_pages": result.visual_read_pages,
         "visual_read_ranges": result.visual_read_ranges(),
+        "reordered_pages": result.reordered_pages,
     }
     meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
