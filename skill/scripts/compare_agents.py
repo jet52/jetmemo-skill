@@ -67,9 +67,13 @@ ARM_ORDER = ["opus", "opus2", "sonnet", "haiku", "fable"]
 
 
 def project_dir_for(cwd: str) -> Path:
-    """Map a working directory to its ~/.claude/projects/ transcript folder."""
+    """Map a working directory to its transcript folder: projects/<slug>
+    under $CLAUDE_CONFIG_DIR when set (a second account, an eval harness),
+    else under ~/.claude."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", cwd)
-    return Path.home() / ".claude" / "projects" / slug
+    root = os.environ.get("CLAUDE_CONFIG_DIR")
+    base = Path(root).expanduser() if root else Path.home() / ".claude"
+    return base / "projects" / slug
 
 
 def newest_transcript(cwd: str) -> Path | None:
