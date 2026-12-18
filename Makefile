@@ -66,14 +66,33 @@ version-check:
 	fi; \
 	echo "version: $$V consistent across VERSION, plugin.json, SKILL.md."
 
+# The tag push triggers .github/workflows/release.yml, which creates the
+# release and attaches both zips (stamping the version and date into SKILL.md
+# first). That workflow is the ONLY thing that creates the release. This
+# target used to run `gh release create` too, and the two raced (jetredline
+# v4.37.0: the local create collided with the workflow's assets and make
+# exited with an error after a good release). Now: tag, push, wait for the
+# tag's workflow run, then verify the assets (check-assets re-uploads any
+# missing zip from this local build). package-all still runs first, so a
+# broken build fails before anything is tagged.
+#
+# Do not "make -n release" to preview this: the recipe calls $(MAKE), and
+# make runs any such line even under -n, so it really tags and pushes.
 release: version-check package-all
-	@VERSION=$$(cat VERSION) && \
-	git tag -a "v$$VERSION" -m "Release v$$VERSION" && \
+	@VERSION=$$(cat VERSION) && TAG="v$$VERSION" && \
+	git tag -a "$$TAG" -m "Release $$TAG" && \
 	git push origin main && \
-	git push origin "v$$VERSION" && \
-	gh release create "v$$VERSION" $(PLUGIN_ZIP) $(ZIP_NAME) --title "v$$VERSION" --generate-notes && \
-	$(MAKE) --no-print-directory check-assets TAG="v$$VERSION" ASSETS="$(PLUGIN_ZIP) $(ZIP_NAME)" && \
-	echo "Released v$$VERSION"
+	git push origin "$$TAG" && \
+	echo "Waiting for the Release workflow to publish $$TAG ..." && \
+	RUN="" && for i in $$(seq 1 30); do \
+	  RUN=$$(gh run list --workflow release.yml --branch "$$TAG" --event push \
+	         --limit 1 --json databaseId --jq '.[0].databaseId // empty'); \
+	  [ -n "$$RUN" ] && break; sleep 4; \
+	done && \
+	{ [ -n "$$RUN" ] || { echo "FAIL: no Release workflow run started for $$TAG"; exit 1; }; } && \
+	gh run watch "$$RUN" --exit-status >/dev/null && \
+	$(MAKE) --no-print-directory check-assets TAG="$$TAG" ASSETS="$(PLUGIN_ZIP) $(ZIP_NAME)" && \
+	echo "Released $$TAG"
 
 # `gh release create` has been observed to exit 0 after silently skipping an
 # asset: jetredline v4.19.1 was handed three zips, attached two, and reported
