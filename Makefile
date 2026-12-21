@@ -16,8 +16,12 @@ BOOTSTRAP_SRC := ../jetredline/skills/jetredline/bootstrap_env.py
 BOOTSTRAP_DEST := skill/bootstrap_env.py
 READINGORDER_SRC := ../jetredline/skills/jetredline/reading_order.py
 READINGORDER_DEST := skill/scripts/reading_order.py
+# The interpreter for the tests. uv supplies the skill's own requirements plus
+# pytest and PyMuPDF in a throwaway environment, so nothing is installed
+# system-wide; without uv, python3 must already have them.
+TEST_PY := $(if $(shell command -v uv 2>/dev/null),uv run --quiet --no-project --with-requirements skill/requirements.txt --with pytest --with pymupdf python,python3)
 
-.PHONY: package package-plugin package-all clean install test release check-assets vendor-jetcite vendor-splitmarks vendor-textquality vendor-citestyle vendor-checkmodel vendor-bootstrap vendor-readingorder drift-check version-check
+.PHONY: package package-plugin package-all clean install test test-unit release check-assets vendor-jetcite vendor-splitmarks vendor-textquality vendor-citestyle vendor-checkmodel vendor-bootstrap vendor-readingorder drift-check version-check
 .PHONY: build-skill build-plugin
 
 # Public targets clean first, then delegate. package-all cleans once so the
@@ -222,7 +226,7 @@ clean:
 install:
 	python3 install.py
 
-test: drift-check version-check
+test: drift-check version-check test-unit
 	@echo "Validating skill structure..."
 	@test -f skill/SKILL.md || (echo "FAIL: skill/SKILL.md missing" && exit 1)
 	@test -d skill/references || (echo "FAIL: skill/references/ missing" && exit 1)
@@ -236,8 +240,12 @@ test: drift-check version-check
 	@test -f README.md || (echo "FAIL: README.md missing" && exit 1)
 	@test -f VERSION || (echo "FAIL: VERSION missing" && exit 1)
 	@if [ -f test-data/check_page_break_pipeline.py ]; then \
-	  python3 test-data/check_page_break_pipeline.py; \
+	  $(TEST_PY) -W ignore::FutureWarning test-data/check_page_break_pipeline.py; \
 	else \
 	  echo "SKIP: page-break pipeline check (test-data/ not present)"; \
 	fi
 	@echo "All checks passed."
+
+test-unit:
+	@echo "Running unit tests..."
+	$(TEST_PY) -m pytest tests/ -q
