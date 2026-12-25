@@ -121,9 +121,25 @@ python3 -m venv /tmp/jetmemo-venv
 
 **Pass the path to subagents.** Any subagent that runs one of this skill's scripts (a targeted extraction, a split, a citation pass) gets the literal `VENV_PYTHON` path in its prompt, with the instruction to use it in place of `python3`.
 
+**Viewing a page.** Wherever this document calls for a **visual read**, render the page and Read the image. Do not Read the PDF itself: some models cannot open a PDF, and for some the attempt ends the session, but they can read an image. Copy this note **verbatim** into the prompt of every subagent that may need a visual read:
+
+> **Viewing a page.** To look at PDF page N, render it, then use the Read tool on the PNG, not on the PDF:
+>
+> ```bash
+> mkdir -p /tmp/jetmemo-pages/{case_number} && pdftoppm -f N -l N -r 150 -png "<file>.pdf" "/tmp/jetmemo-pages/{case_number}/<item>" && ls "/tmp/jetmemo-pages/{case_number}/<item>"*
+> ```
+>
+> For a range, set `-f` and `-l` to its ends. If print is small or handwriting is unclear, render again at `-r 300`. The page number in the PNG's name is the PDF page, so take pinpoints from it. If `pdftoppm` is not installed, use the Read tool on the PDF's pages instead. If you cannot view a page, or cannot make out part of it, say which page and which part in your report. Never fill the gap from the extracted text or by guessing.
+
 1. **Scan** the working directory for `.pdf` files.
 
-2. **Classify** each PDF — read just the first 2 pages (use the Read tool on the PDF) to determine document type:
+2. **Classify** each PDF from the text of its first 2 pages. One command covers them all:
+
+   ```bash
+   for f in *.pdf; do echo "=== $f"; pdftotext -l 2 "$f" - | head -c 1500; done
+   ```
+
+   Where that prints little or nothing, or text that does not read as sentences, view page 1 (**Viewing a page**, above) and classify from the image. A file name is a lead, not a classification. If `pdftotext` is not installed, view the first 2 pages. Types:
 
    | Type               | Look for                                                            |
    | ------------------ | ------------------------------------------------------------------- |
@@ -192,7 +208,7 @@ python3 -m venv /tmp/jetmemo-venv
    - Identify the order's/judgment's **record number and date** from the notice of appeal and the briefs' record citations (e.g., "R38").
    - **Read the record index** (usually the first record item) to map that record number to its page range in the combined batch.
    - Split with `splitmarks` to isolate it; if the batch has no bookmarks, target that specific page range.
-   - **If the item is image-scanned and text extraction is thin, perform a visual read** (Read tool on the PDF pages directly) — this is mandatory, not "if time permits." Mark it `needs_visual_read` and ensure an agent actually reads it. `splitmarks --check-text` (above) names these files at split time; treat each warning as a `needs_visual_read` candidate rather than waiting to discover it downstream.
+   - **If the item is image-scanned and text extraction is thin, perform a visual read** (**Viewing a page**, above) — this is mandatory, not "if time permits." Mark it `needs_visual_read` and ensure an agent actually reads it. `splitmarks --check-text` (above) names these files at split time; treat each warning as a `needs_visual_read` candidate rather than waiting to discover it downstream.
 
    **Enumerate the district court party filings from the record index.** The same record index used above to map record numbers is the only reliable inventory of what was filed below. Read it and list every `dc-filing` — application/petition, answer, motions, responses, closing or post-hearing briefs, proposed findings, proposed jury instructions — with its record number and date. Record this list in the manifest even for filings you do not yet expect to need. Step 2.6 traces preservation against it, and a filing that never entered the manifest can never be searched. If no record index is present, note that in the manifest: it means the filing inventory is incomplete and Step 2.6's search is bounded by whatever happens to be in the working directory.
 
@@ -248,13 +264,15 @@ The tool writes `ndsc-docket/{case_number}_docket.json` by default — the **ful
    - `<file>.txt` — extracted text
    - `<file>.extraction.json` — per-page quality metadata including `visual_read_pages` (1-indexed page numbers that need visual read) and `visual_read_ranges` (compact string like `"31-40, 45"`)
 
+   **Incomplete text layers.** A scanned page can carry a text layer that holds only part of the page: the text reads fine and is missing whole paragraphs. The script OCRs a few image pages of each PDF and compares. Pages where OCR reads many words the layer lacks are listed in `ocr_mismatch_pages` and included in `visual_read_pages`. This is a sample unless a sampled page fails, and it does not catch handwriting, so an unflagged page is not proven complete: if a page's text breaks off, skips, or lacks something a brief says is there, view the page. If `ocr_check.status` is `not run` (usually because `tesseract` is not installed), say in the memo's BACKGROUND that scanned pages were not checked for missing text. The check adds a few minutes on a large record; give the command a long timeout, and if it is cut off, the `.txt` files and sidecars already written are still good.
+
    **Page markers.** Each page of a `.txt` opens with a line `[[page N]]`, where N is the page of the PDF (1-indexed). That is the number a record pinpoint names: `R45:12` is page 12 of the R45 PDF, the text under `[[page 12]]` in its `.txt`. A brief is cited by its **printed** page number, which often differs from the PDF page because of the cover and tables; read the printed number from the page itself and use the marker only to locate it. A pinpoint is taken from the marker (or the printed number), never estimated from position in the file. `verify_citations.py` strips the markers before scanning, so they do not disturb citation extraction. A `.txt` from before extract_text.py 1.4.0 has no markers (`"page_markers"` is absent from its `.extraction.json`): re-extract it.
 
    Exit codes:
    - **0:** usable text was extracted for all PDFs
    - **1:** one or more PDFs failed extraction entirely — mark those as `needs_visual_read: true` in the manifest
 
-   When specific pages need visual read (listed in `.extraction.json`), the agent prompt **must** receive both the `.txt` path and the PDF path, with instructions: "Pages [ranges] had poor text extraction. Use the Read tool on the PDF directly for those pages."
+   When specific pages need visual read (listed in `.extraction.json`), the agent prompt **must** receive both the `.txt` path and the PDF path, with the **Viewing a page** note and this instruction: "The extracted text for pages [ranges] is missing, garbled, or incomplete. View those pages and rely on the image, not the text."
 
 4. **Extract citation list:** Run the citation checker on all `.txt` files to build a structured citation list. This determines which conditional agents to launch.
 
@@ -325,7 +343,7 @@ Two MCP servers are the primary source for authority lookup and verification. **
 
 Launch all applicable agents **simultaneously** using the Task tool (`subagent_type: general-purpose`). Each agent gets:
 
-- Paths to relevant `.txt` files (or PDF paths if `needs_visual_read`), each as its **exact filename** from the manifest — never a glob or a bare record number. If an agent must find record items itself, tell it to match `"R{n} - "*`, not `R{n}*` (see Step 0, item 3)
+- Paths to relevant `.txt` files (or PDF paths and the **Viewing a page** note if `needs_visual_read`), each as its **exact filename** from the manifest — never a glob or a bare record number. If an agent must find record items itself, tell it to match `"R{n} - "*`, not `R{n}*` (see Step 0, item 3)
 - Focused extraction instructions
 - **The page-pinpoint note, verbatim, in every prompt that asks for record or brief pinpoints** (A, B, C1, C2, C3, G, H, and any targeted read):
 
@@ -493,7 +511,7 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 
 **Always launch** whenever the appeal is from a district court order or judgment — which is nearly every appeal. Per the Essential-Documents Rule, the order(s) and judgment(s) on review **must** be read in full; this agent is the vehicle. The only case in which it does not run is one with no order or judgment at all (rare — confirm with the user before skipping). "The order wasn't in the manifest" is **not** a reason to skip — Step 0 requires locating it first, including by visual read of a scanned batch.
 
-**Reads:** district court order(s) and judgment(s) text — pass the specific split record items (e.g., R7, R36, R37) isolated in Step 0, not the full record PDF. If an item is `needs_visual_read`, pass the PDF path with instructions to read those pages directly with the Read tool. After reading, the order's/judgment's `read_status` in the manifest becomes `read`.
+**Reads:** district court order(s) and judgment(s) text — pass the specific split record items (e.g., R7, R36, R37) isolated in Step 0, not the full record PDF. If an item is `needs_visual_read`, pass the PDF path with the **Viewing a page** note and instructions to view those pages. After reading, the order's/judgment's `read_status` in the manifest becomes `read`.
 
 **Prompt template:**
 
@@ -518,7 +536,7 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 
 **Launch only if** a transcript exists in the manifest.
 
-**Reads:** transcript text or PDF. If the transcript is marked `needs_visual_read`, pass the PDF path with instructions to use the Read tool on the PDF directly, reading page by page. Because this is slow, indicate this may delay analysis.
+**Reads:** transcript text or PDF. If the transcript is marked `needs_visual_read`, pass the PDF path with the **Viewing a page** note and instructions to view it page by page. Because this is slow, indicate this may delay analysis.
 
 **Prompt template:**
 
@@ -526,7 +544,7 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 >
 > Read: `[path to transcript .txt or .pdf]`
 >
-> [If needs_visual_read: "This transcript had poor text extraction. Use the Read tool on the PDF directly, reading page by page."]
+> [If needs_visual_read: "This transcript had poor text extraction. View it page by page." plus the **Viewing a page** note]
 >
 > Extract the following in structured markdown:
 >
@@ -716,7 +734,7 @@ Collect results from all agents. Then:
 
 6. **Concessions:** Merge the concession lists from Agents A, B, and C1 into one table: party, brief page and ¶, the quoted sentence, and the issue it bears on. A concession often decides more than the argument around it — a party's stated limit on its own rule can be the opponent's best point — so carry each one into Step 3 for the issue it touches. Before relying on one in the memo, read the quoted sentence in its paragraph; an agent's label is not enough to call something a concession.
 
-**Fallback handling:** If any subagent fails or times out, read the relevant document(s) directly in main context and perform that analysis step here. If >50% of documents failed text extraction in Step 1, abandon the parallel approach entirely and fall back to sequential multimodal reads of the PDFs.
+**Fallback handling:** If any subagent fails or times out, read the relevant document(s) directly in main context and perform that analysis step here. If >50% of documents failed text extraction in Step 1, abandon the parallel approach entirely and fall back to viewing the pages in sequence in main context (**Viewing a page**, Step 0).
 
 ### Step 2.5: Essential-Documents Read Gate (blocking)
 
@@ -1255,7 +1273,7 @@ These strategies make it affordable to read the **whole essential set** thorough
 | Large record PDFs | `splitmarks` first, then extract per-file | Agents load only relevant documents  |
 | District court filings | Read the record index first, then only the filings that could bear on an issue | The index bounds the search; filings are short relative to briefs |
 | Long transcripts | Agent C3 indexes where law was argued; Agent G reads only those ranges | One pass locates, one pass reads — neither reads it whole for the other's purpose |
-| Scanned PDFs      | Agent uses `Read` on PDF directly         | Fallback when text extraction fails  |
+| Scanned pages     | Agent renders the page to PNG and Reads it (**Viewing a page**, Step 0) | Only the flagged pages, not the whole PDF |
 | ND opinions       | Agent reads through the ndlaw MCP (`get_pinpoint`, `get_opinion_text`) | Paragraph-addressable; loads only what is cited |
 | N.D.C.C. / N.D.A.C. | `lookup_authority` via the ndlaw MCP, web fallback | One provision per call; dated version on request |
 | Court Rules        | `lookup_authority` via the ndlaw MCP, web fallback | One rule per call; dated version on request |
@@ -1264,10 +1282,10 @@ These strategies make it affordable to read the **whole essential set** thorough
 ## Fallback Handling
 
 - If a subagent fails or times out: orchestrator reads the document directly in main context and performs that analysis step itself
-- If `extract_text.py` exits with code 1 for a PDF (all extractors produced poor quality): mark `needs_visual_read` and pass the PDF path to the subagent with explicit instructions to use the Read tool on the PDF directly
+- If `extract_text.py` exits with code 1 for a PDF (all extractors produced poor quality): mark `needs_visual_read` and pass the PDF path to the subagent with the **Viewing a page** note (Step 0) and explicit instructions to view its pages
 - If `splitmarks` finds no bookmarks: document stays intact, processed as-is
 - If `splitmarks` output still contains large multi-item files: process as-is, but note in the manifest that granular splitting was not possible
-- If >50% of documents fail text extraction: abandon parallel approach, fall back to sequential multimodal reads
+- If >50% of documents fail text extraction: abandon parallel approach, fall back to viewing the pages in sequence
 - **Never** let any fallback drop an essential document (order, judgment, key document, or a `dc-filing` bearing on preservation). A scanned or unsplittable essential document is read visually, not skipped; a missing one is escalated to the user (Step 2.5), not inferred from the briefs.
 - If **Agent G (Step 2.6) fails or times out**, run the trace in main context — do not proceed without one. A failed trace is not the same as an unavailable one: `preservation_trace: unavailable` is reserved for the case where the district court filings genuinely are not in the materials, and it carries memo-visible disclosure and a confidence cap. Never set it to route around an agent failure.
 

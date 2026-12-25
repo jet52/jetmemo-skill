@@ -16,6 +16,14 @@ that, such a page keeps its words but loses its phrases, and a quotation
 search against it fails. The pages so read are listed in the sidecar JSON
 as ``reordered_pages``.
 
+A scanned page can carry a text layer that holds only part of what the page
+says, and no count of characters shows it. So after extraction, a few image
+pages of each PDF are read again with tesseract; where OCR confidently reads
+many words the text layer lacks, the page is flagged for visual read, and the
+rest of that PDF's image pages are checked too (see "OCR check" below). It
+needs ``pdfimages``, ``pdftoppm``, and ``tesseract``; without them the sidecar
+says the check did not run. OCR text is used only to compare, never written.
+
 Usage:
     python3 extract_text.py <file>.pdf [<file2>.pdf ...]
     python3 extract_text.py --list-extractors
@@ -23,12 +31,14 @@ Usage:
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -59,7 +69,7 @@ def _load_reading_order():
 
 reading_order = _load_reading_order()
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 # --- Quality thresholds ---
 GOOD_WPL = 5.0  # words/line: stop immediately
@@ -170,6 +180,10 @@ class ExtractionResult:
     pages: list[PageScore]
     # 1-indexed pages read in stored order (see reading_order.py).
     reordered_pages: list[int] = field(default_factory=list)
+    # 1-indexed pages where OCR reads many words the text layer lacks.
+    ocr_mismatch_pages: list[int] = field(default_factory=list)
+    # What the OCR check did; written to the sidecar as is.
+    ocr_check: dict = field(default_factory=lambda: {"status": "not run"})
 
     @property
     def text_pages(self) -> list[PageScore]:
@@ -250,7 +264,8 @@ class ExtractionResult:
         """1-indexed page numbers that need visual read."""
         pages = []
         for p in self.pages:
-            if p.is_sparse or (not p.is_sparse and not p.is_marginal):
+            if (p.is_sparse or not p.is_marginal
+                    or p.page_num in self.ocr_mismatch_pages):
                 pages.append(p.page_num)
         return pages
 
@@ -454,6 +469,133 @@ def _extract_marker(pdf_path: Path, verbose: bool = True) -> list[str] | None:
     return None
 
 
+# --- OCR check: does the text layer hold what the page shows? ---
+#
+# OCR of every image page is too slow (about 2-3 s a page, and most pages of
+# an e-filed record are images), so each PDF is sampled: its sparsest image
+# pages, where a partial layer is likeliest, and a couple from the rest. A
+# mismatch in the sample means the whole layer is suspect, and every image
+# page of that PDF is then checked. A bad page the sample misses, in a PDF
+# whose sampled pages are fine, stays unflagged. So does handwriting, which
+# tesseract cannot read with confidence.
+
+OCR_IMAGE_MIN_SQIN = 20.0   # image area that makes a page an "image page"
+OCR_SAMPLE_SPARSE = 3       # sparsest image pages sampled per PDF
+OCR_SAMPLE_SPREAD = 2       # further image pages, evenly spaced
+OCR_MAX_PAGES = 300         # per PDF, once a sample page fails
+OCR_MIN_CONF = 80.0         # tesseract word confidence that counts
+OCR_MISSING_MIN = 20        # words OCR reads that the layer lacks...
+OCR_MISSING_FRAC = 0.30     # ...and their share of the words OCR reads
+_OCR_WORD_RE = re.compile(r"[a-z]{4,}")
+
+
+def _image_pages(pdf_path: Path) -> list[int]:
+    """1-indexed pages carrying images of OCR_IMAGE_MIN_SQIN or more in all."""
+    try:
+        out = subprocess.run(["pdfimages", "-list", str(pdf_path)],
+                             capture_output=True, text=True, errors="replace",
+                             timeout=120).stdout
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    area: dict[int, float] = {}
+    for line in out.splitlines()[2:]:
+        # page num type width height color comp bpc enc interp obj ID x-ppi y-ppi
+        c = line.split()
+        try:
+            if c[2] == "smask":
+                continue
+            sqin = int(c[3]) / float(c[12]) * int(c[4]) / float(c[13])
+        except (ValueError, IndexError, ZeroDivisionError):
+            continue
+        area[int(c[0])] = area.get(int(c[0]), 0.0) + sqin
+    return sorted(p for p, a in area.items() if a >= OCR_IMAGE_MIN_SQIN)
+
+
+def _ocr_words(pdf_path: Path, page_num: int) -> list[str] | None:
+    """Words tesseract reads with confidence on one page; None on failure."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(
+                ["pdftoppm", "-r", "200", "-gray", "-png", "-singlefile",
+                 "-f", str(page_num), "-l", str(page_num), str(pdf_path), f"{tmp}/p"],
+                capture_output=True, timeout=60, check=True)
+            tsv = subprocess.run(
+                ["tesseract", f"{tmp}/p.png", "-", "--psm", "3", "tsv"],
+                capture_output=True, text=True, errors="replace", timeout=90, check=True,
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"}).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+    words: list[str] = []
+    for line in tsv.splitlines()[1:]:
+        c = line.split("\t")
+        try:
+            if len(c) == 12 and float(c[10]) >= OCR_MIN_CONF:
+                words += _OCR_WORD_RE.findall(c[11].lower())
+        except ValueError:
+            continue
+    return words
+
+
+def layer_lacks(layer: str, ocr_words: list[str]) -> bool:
+    """True when OCR reads many words that are nowhere in the text layer."""
+    layer = layer.lower()
+    have = set(_OCR_WORD_RE.findall(layer))
+    # Letters only, so a word the layer split or hyphenated still counts.
+    run = re.sub(r"[^a-z]", "", layer)
+    missing = [w for w in ocr_words if w not in have and w not in run]
+    return (len(missing) >= OCR_MISSING_MIN
+            and len(missing) >= OCR_MISSING_FRAC * len(ocr_words))
+
+
+def _ocr_sample(pages: list[PageScore]) -> list[PageScore]:
+    by_size = sorted(pages, key=lambda p: p.char_count)
+    sample, rest = by_size[:OCR_SAMPLE_SPARSE], by_size[OCR_SAMPLE_SPARSE:]
+    rest.sort(key=lambda p: p.page_num)
+    n = min(OCR_SAMPLE_SPREAD, len(rest))
+    return sample + [rest[(2 * i + 1) * len(rest) // (2 * n)] for i in range(n)]
+
+
+def check_image_pages(items: list[tuple[Path, ExtractionResult]]) -> None:
+    """Run the OCR check on several extractions at once, recording the outcome
+    on each result (``ocr_check``, ``ocr_mismatch_pages``)."""
+    lacking = [t for t in ("pdfimages", "pdftoppm", "tesseract") if not shutil.which(t)]
+    if lacking:
+        for _, r in items:
+            r.ocr_check = {"status": "not run", "reason": f"not installed: {', '.join(lacking)}"}
+        return
+
+    def one(job):
+        i, page = job
+        words = _ocr_words(items[i][0], page.page_num)
+        return i, page.page_num, None if words is None else layer_lacks(page.text, words)
+
+    seen: dict[int, dict[int, bool | None]] = {}
+    with ThreadPoolExecutor(max(1, min(8, (os.cpu_count() or 2) - 1))) as pool:
+        # A page already flagged needs no check; marker's output is itself OCR.
+        found = list(pool.map(
+            lambda it: [] if it[1].extractor == "marker" else _image_pages(it[0]), items))
+        todo = {}
+        for i, (_, r) in enumerate(items):
+            flagged = set(r.visual_read_pages)
+            todo[i] = [p for p in r.pages if p.page_num in set(found[i]) - flagged]
+            seen[i] = {}
+        for i, n, bad in pool.map(one, [(i, p) for i in todo for p in _ocr_sample(todo[i])]):
+            seen[i][n] = bad
+        more = [(i, p) for i in todo if any(seen[i].values())
+                for p in [p for p in todo[i] if p.page_num not in seen[i]][:OCR_MAX_PAGES]]
+        for i, n, bad in pool.map(one, more):
+            seen[i][n] = bad
+
+    for i, (_, r) in enumerate(items):
+        r.ocr_mismatch_pages = sorted(n for n, bad in seen[i].items() if bad)
+        r.ocr_check = {
+            "status": "run",
+            "image_pages": len(todo[i]),
+            "checked": sum(b is not None for b in seen[i].values()),
+            "failed": sum(b is None for b in seen[i].values()),
+        }
+
+
 # Ordered extraction pipeline
 EXTRACTORS = [
     ("pdftotext", _extract_pdftotext),
@@ -579,9 +721,66 @@ def _print_result_summary(result: ExtractionResult) -> None:
     print(f"{', '.join(parts)} — {status}")
 
 
+def _write_meta(pdf_path: Path, result: ExtractionResult, image_pdf: bool,
+                page_markers: bool) -> None:
+    """Sidecar JSON with per-page quality info for the orchestrator."""
+    meta = {
+        "extractor": result.extractor,
+        "total_pages": len(result.pages),
+        "text_pages": len(result.text_pages),
+        "sparse_pages": len(result.sparse_pages),
+        "avg_words_per_line": round(result.avg_wpl, 1),
+        "quality": "good" if result.is_good else "marginal",
+        "image_pdf": image_pdf,
+        "page_markers": page_markers,
+        "visual_read_pages": result.visual_read_pages,
+        "visual_read_ranges": result.visual_read_ranges(),
+        "reordered_pages": result.reordered_pages,
+        "ocr_mismatch_pages": result.ocr_mismatch_pages,
+        "ocr_check": result.ocr_check,
+    }
+    pdf_path.with_suffix(".extraction.json").write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+
+
 def process_pdf(pdf_path: Path, verbose: bool = True,
-                page_markers: bool = True) -> bool:
+                page_markers: bool = True, ocr_check: bool = True) -> bool:
     """Extract text from a PDF. Returns True if usable text was produced."""
+    got = _extract_and_write(pdf_path, verbose, page_markers)
+    if got is None:
+        return False
+    if ocr_check:
+        _check_and_record([(pdf_path, *got)], verbose, page_markers)
+    return True
+
+
+def _check_and_record(done: list[tuple[Path, ExtractionResult, bool]],
+                      verbose: bool, page_markers: bool) -> None:
+    """OCR check over finished extractions, then rewrite their sidecars."""
+    check_image_pages([(p, r) for p, r, _ in done])
+    for pdf_path, result, image_pdf in done:
+        _write_meta(pdf_path, result, image_pdf, page_markers)
+    if not verbose or not done:
+        return
+    first = done[0][1].ocr_check
+    if first["status"] != "run":
+        print(f"\nOCR check not run ({first.get('reason', '')}): a scanned page whose "
+              "text layer is incomplete will not be flagged.")
+        return
+    print(f"\nOCR check: {sum(r.ocr_check['checked'] for _, r, _ in done)} image pages "
+          f"checked in {len(done)} PDFs")
+    for pdf_path, r, _ in done:
+        if r.ocr_mismatch_pages:
+            print(f"  {pdf_path.name}: text layer incomplete on "
+                  f"{len(r.ocr_mismatch_pages)} pages. "
+                  f"Visual read needed for pages: {r.visual_read_ranges()}")
+        if r.ocr_check["failed"]:
+            print(f"  {pdf_path.name}: OCR failed on {r.ocr_check['failed']} pages (not checked)")
+
+
+def _extract_and_write(pdf_path: Path, verbose: bool, page_markers: bool
+                       ) -> tuple[ExtractionResult, bool] | None:
+    """Write the .txt and a first sidecar. None if nothing usable came out."""
     txt_path = pdf_path.with_suffix(".txt")
 
     if verbose:
@@ -592,7 +791,7 @@ def process_pdf(pdf_path: Path, verbose: bool = True,
     if result is None:
         if verbose:
             print(f"  All extractors failed — needs visual read")
-        return False
+        return None
 
     txt_path.write_text(
         result.marked_text if page_markers else result.full_text,
@@ -613,24 +812,10 @@ def process_pdf(pdf_path: Path, verbose: bool = True,
 
         print(f"  Wrote {txt_path.name}")
 
-    # Write a sidecar JSON with per-page quality info for the orchestrator
-    meta_path = pdf_path.with_suffix(".extraction.json")
-    meta = {
-        "extractor": result.extractor,
-        "total_pages": len(result.pages),
-        "text_pages": len(result.text_pages),
-        "sparse_pages": len(result.sparse_pages),
-        "avg_words_per_line": round(result.avg_wpl, 1),
-        "quality": "good" if result.is_good else "marginal",
-        "image_pdf": image_pdf,
-        "page_markers": page_markers,
-        "visual_read_pages": result.visual_read_pages,
-        "visual_read_ranges": result.visual_read_ranges(),
-        "reordered_pages": result.reordered_pages,
-    }
-    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    # Written now, before the OCR check, so a run cut short still leaves it.
+    _write_meta(pdf_path, result, image_pdf, page_markers)
 
-    return True
+    return result, image_pdf
 
 
 def main():
@@ -651,6 +836,11 @@ def main():
         action="store_true",
         help="Write the .txt without the [[page N]] line that opens each page",
     )
+    parser.add_argument(
+        "--no-ocr-check",
+        action="store_true",
+        help="Skip the OCR comparison that flags incomplete text layers",
+    )
     args = parser.parse_args()
 
     if args.list_extractors:
@@ -665,6 +855,7 @@ def main():
 
     verbose = not args.quiet
     any_failed = False
+    done = []
 
     for pdf_path in args.pdfs:
         if not pdf_path.exists():
@@ -674,10 +865,14 @@ def main():
         if not pdf_path.suffix.lower() == ".pdf":
             print(f"Warning: {pdf_path} does not have .pdf extension", file=sys.stderr)
 
-        success = process_pdf(pdf_path, verbose=verbose,
-                              page_markers=not args.no_page_markers)
-        if not success:
+        got = _extract_and_write(pdf_path, verbose, not args.no_page_markers)
+        if got is None:
             any_failed = True
+        else:
+            done.append((pdf_path, *got))
+
+    if done and not args.no_ocr_check:
+        _check_and_record(done, verbose, not args.no_page_markers)
 
     sys.exit(1 if any_failed else 0)
 

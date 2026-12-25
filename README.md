@@ -38,6 +38,8 @@ how any case should or will be decided. It is not legal advice.
 | pdfplumber | (skill venv) | Useful for table-heavy documents |
 | marker | `pip install marker-pdf` | ML-based OCR for scanned/image PDFs (slow) |
 
+`tesseract` (`brew install tesseract`) is optional but recommended. With it, `extract_text.py` compares a sample of each PDF's scanned pages against their text layer and flags pages whose layer is missing text, so they are read as images. Without it, those pages go unflagged.
+
 ## Installation
 
 ### As a plugin (Claude Cowork) — recommended
