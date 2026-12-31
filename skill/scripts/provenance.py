@@ -252,6 +252,25 @@ def _sum_usage(usage):
     return sum(nums) if nums else None
 
 
+def _notification_text(record: dict) -> str:
+    """The text of a <task-notification> record, or ""."""
+    kind = record.get("type")
+    if kind == "attachment":
+        attachment = record.get("attachment")
+        text = attachment.get("prompt") if isinstance(attachment, dict) else None
+    elif kind == "queue-operation":
+        text = record.get("content")
+    elif kind == "user":
+        message = record.get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if isinstance(text, list):
+            text = "\n".join(b["text"] for b in text if isinstance(b, dict) and isinstance(b.get("text"), str))
+    else:
+        text = None
+    # At the start only: a file or prompt that quotes the tag is not one.
+    return text if isinstance(text, str) and text.lstrip().startswith("<task-notification>") else ""
+
+
 def collect_subagent_rows(transcript_path) -> list:
     """Per-pass model and usage, read from the session transcript.
 
@@ -306,23 +325,21 @@ def collect_subagent_rows(transcript_path) -> list:
                     continue
 
                 # --- completion notification (background) ---
-                if record.get("type") == "attachment":
-                    attachment = record.get("attachment")
-                    if not isinstance(attachment, dict):
-                        continue
-                    text = attachment.get("prompt")
-                    if not isinstance(text, str) or "<task-notification>" not in text:
-                        continue
+                # It arrives as an attachment, a queue entry, or a user message,
+                # often more than one of them, and only some carry the usage.
+                text = _notification_text(record)
+                if text:
                     ident = _NOTIF_ID_RE.search(text)
-                    if not ident:
-                        continue
-                    status = _NOTIF_STATUS_RE.search(text)
-                    notifications[ident.group(1)] = {
-                        "tokens": _int_or_none(_NOTIF_TOKENS_RE.search(text)),
-                        "tools": _int_or_none(_NOTIF_TOOLS_RE.search(text)),
-                        "duration_ms": _int_or_none(_NOTIF_MS_RE.search(text)),
-                        "status": status.group(1).lower() if status else None,
-                    }
+                    if ident:
+                        status = _NOTIF_STATUS_RE.search(text)
+                        got = {
+                            "tokens": _int_or_none(_NOTIF_TOKENS_RE.search(text)),
+                            "tools": _int_or_none(_NOTIF_TOOLS_RE.search(text)),
+                            "duration_ms": _int_or_none(_NOTIF_MS_RE.search(text)),
+                            "status": status.group(1).lower() if status else None,
+                        }
+                        notifications.setdefault(ident.group(1), {}).update(
+                            {k: v for k, v in got.items() if v is not None})
                     continue
 
                 message = record.get("message")

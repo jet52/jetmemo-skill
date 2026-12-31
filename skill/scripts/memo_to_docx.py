@@ -463,9 +463,13 @@ def classify_line(line):
 
 
 def is_section_heading(text):
-    """Check if an h2 is a major section (BACKGROUND, CONCLUSION) vs issue heading."""
-    upper = text.strip().upper()
-    return upper in ("BACKGROUND", "CONCLUSION", "DISCUSSION")
+    """Is an h2 a major section (BACKGROUND, PENDING MOTIONS, CITATION VERIFICATION)
+    rather than an issue? Issue headings are numbered in Word, so a section taken
+    for an issue throws every later number off."""
+    text = text.strip()
+    if text.upper() in ("BACKGROUND", "CONCLUSION", "DISCUSSION"):
+        return True
+    return text.isupper() and not re.match(r"[IVXL]+\.\s", text)
 
 
 def build_table(doc, rows_text):
@@ -570,6 +574,7 @@ def _suppress_numbering(paragraph):
 def convert(md_path, docx_path):
     """Convert a markdown bench memo to docx."""
     md_text = Path(md_path).read_text(encoding="utf-8")
+    marked = re.search(r"(?m)^\[¶\d+\]", md_text) is not None
     lines = md_text.split("\n")
 
     # Parse header metadata
@@ -651,6 +656,7 @@ def convert(md_path, docx_path):
             in_quick_ref = content.strip().lower() == "quick reference"
             if content.strip().lower().startswith("key exhibits"):
                 p = doc.add_paragraph(style="Heading 2")
+                _suppress_numbering(p)          # not an issue
                 add_formatted_runs(p, strip_heading_number(content))
                 i += 1
                 continue
@@ -732,7 +738,11 @@ def convert(md_path, docx_path):
                     break
                 text += " " + next_content
                 i += 1
+            if re.fullmatch(r"-{3,}", text):    # a rule, not a paragraph
+                continue
             p = doc.add_paragraph(style="Main Body Text")
+            if marked and not _pn:              # the appendix and the footer
+                _suppress_numbering(p)
             add_formatted_runs(p, text)
             continue
 
