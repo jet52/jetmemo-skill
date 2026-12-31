@@ -141,7 +141,7 @@ jetmemo-skill/
     │   ├── nd-citation-style.md
     │   └── style-spec.md
     └── scripts/
-        ├── check_memo.py     ← unfinished work, malformed cites, misquotation (Step 6.55)
+        ├── check_memo.py     ← unfinished work, malformed cites, misquotation, length (Step 6.55)
         ├── check_quotes.py   ← are the quoted words on the page cited?
         ├── check_model.py    ← Opus-class model gate (Step 0.0)
         ├── check_update.py

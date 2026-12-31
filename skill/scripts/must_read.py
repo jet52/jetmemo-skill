@@ -110,10 +110,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"must_read: not in the case folder: {', '.join(missing)}", file=sys.stderr)
         return 2
     got = must_read(docs, a.order, a.transcript)
+    top = max(int(k[1:]) for k in have if k.startswith("R"))
+    absent = sorted(((k, sorted(c)) for k, c in citing(docs, a.order).items() if k not in have and 0 < int(k[1:]) <= top),
+                    key=lambda x: int(x[0][1:]))
     unseen = [k for k in ("At. Br.", "Ae. Br.") if k not in have]
     blank = [d.key for d in docs if d.key.startswith("R") and not any(t.strip() for t in d.pages.values())]
     if a.json:
-        print(json.dumps({"groups": got, "briefs_not_recognized": unseen, "no_text": blank}, indent=1, ensure_ascii=False))
+        print(json.dumps({"groups": got, "cited_but_absent": [{"item": k, "cited_by": c} for k, c in absent],
+                          "briefs_not_recognized": unseen, "no_text": blank}, indent=1, ensure_ascii=False))
         return 0
     for name, group in got.items():
         if group:
@@ -123,6 +127,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {i['pages']:>3} pp  {i['file']}{by}")
     if got["your call"]:
         print("\nToo long to require in full, and no brief or order cites these. Read what an issue turns on.")
+    if absent:
+        print("\nCited but not in the folder, so say so in the memo: " + "; ".join(f"{k} ({', '.join(c)})" for k, c in absent))
     if unseen:
         print(f"\nNo file recognized as {' or '.join(unseen)}: name it with --doc, or what both sides cite cannot be found.")
     if blank:

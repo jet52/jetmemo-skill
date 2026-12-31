@@ -64,3 +64,11 @@ def test_a_brief_can_be_named(tmp_path, capsys):
     assert "No file recognized as Ae. Br." in capsys.readouterr().out
     M.main(["--case-dir", str(d), "--doc", "Ae. Br.=b2.pdf"])
     assert "not recognized" not in capsys.readouterr().out.replace("No file recognized", "not recognized")
+
+
+def test_items_cited_but_absent_are_named(tmp_path, capsys):
+    d = case(tmp_path)
+    put(d, "Appellee Brief", "The video shows it (R12:1). See R900:2.")
+    M.main(["--case-dir", str(d), "--order", "R20"])
+    out = capsys.readouterr().out
+    assert "R12 (appellee)" in out and "R900" not in out

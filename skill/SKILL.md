@@ -1,6 +1,6 @@
 ---
 name: jetmemo
-version: 3.24.0-dev1
+version: 3.24.0-dev2
 description: 'Generate bench memos for the North Dakota Supreme Court from appellate case PDFs. Use when the user provides case documents (briefs, notices of appeal, orders) and asks to draft a bench memo, generate a bench memo, prepare a case summary, or analyze an appeal. Triggers: bench memo, jetmemo, jet memo, draft memo, generate memo, case analysis, prepare memo, analyze appeal, memo for oral argument.'
 ---
 
@@ -301,6 +301,8 @@ The tool writes `ndsc-docket/{case_number}_docket.json` by default — the **ful
    Name each order and judgment on appeal with `--order` and each transcript with `--transcript`; they have their own agents. If it says a brief was not recognized, name it: `--doc "At. Br.=opening.pdf"` (`"Ae. Br."`, `"At. Reply Br."`).
 
    Mark everything it lists `essential: true` in the manifest. **RULINGS**, **SWORN**, and **CITED BY MORE THAN ONE** go to Agent C4 in Phase 2; **MOTION PAPERS** join the `dc-filing` set that Agent G reads in Step 2.6. **YOUR CALL** is what was too long to require; take from it what an issue turns on. You may drop an item only if its first page shows it is routine (a scheduling order, proof of mailing), and the manifest says so.
+
+   **Keep its list of items cited but not in the folder,** and add any item the record index shows that bears on an issue and is not there (a video, a sealed exhibit, a file that failed to download). Step 4 discloses them.
 
    If it exits 2 because the record is not split into `R<n> - <Name>.pdf` files, make the same list by hand from the record index.
 
@@ -1052,6 +1054,10 @@ When multiple record items appear together, hyperlink each separately:
 
 **Length target (soft):** Aim for an **8–12 page** memo (see `memo-format.md` for the page/word proxy). To reach it, **prune facts not necessary to understand and resolve the issues on appeal** — completeness of *reading* (the Essential-Documents Rule) does not mean completeness of *recounting*. Use judgment on analytical depth: simple cases stay short; genuinely complex or multi-issue cases warrant more. **A memo over 18 pages must be justified** by multiple issues or particularly complicated issues — if it runs long for any other reason, it is over-written; cut. Reading everything essential and then writing tight are the same discipline, not opposites.
 
+**Different names for different people.** When a person and a company, or two people, share a name, never let one word stand for both. Choose a short form for each at first mention ("Harlan Smith"; "the Company") and keep to it, in the parties' arguments and the analysis alike. "Smith testified" and "Smith billed" must not leave the reader to work out which Smith.
+
+**The same thing, not a similar thing.** Before setting one figure, date, or document against another, confirm that both concern the same building, project, period, or transaction. If they do not, say so or leave the comparison out.
+
 **Proof of reading:** State the district court's procedural posture and **each ground of decision** from the order itself, with a pinpoint cite to the order (e.g., `R38:2–9`). If you cannot pinpoint-cite the order's grounds, you have not read it — return to Step 2.5. Attribute court findings to the court, not to a party.
 
 Write the complete bench memo in markdown per `memo-format.md`:
@@ -1059,7 +1065,7 @@ Write the complete bench memo in markdown per `memo-format.md`:
 1. **Header** — case number, case name, oral argument date (omit if unknown), "Claude First Draft"
 2. **Quick Reference** — 4-8 key documents with record citations (from Agent A) — every one of which was read per Step 2.5
 3. **Opening [¶1]** — summarize the case and identify all issues. If `strength_mode` (default), summarize each issue's strength assessment with its confidence level, by part where the parts differ, and how the issues depend on one another (state no recommended disposition). Otherwise, state the key tension or question the case presents.
-4. **BACKGROUND** — factual and procedural history with record citations for every assertion. Include the district court's grounds of decision with pinpoint cites to the order; prune facts not needed to resolve the issues. Where a **whole claim or theory was litigated below and abandoned on appeal** (Step 2.6 Part 2) — one with no issue section to live in — note it here in a sentence, with the pinpoint where it was raised. Include a short **appellate procedural history** from the Step 0.5 docket sweep when it matters: record-constraining orders (with their motion/response/order cites), oral-argument waiver, superseded briefs an operative brief relies on, party nonappearance. Cite docket-only entries as "(Sup. Ct. Dkt., {date})" and swept documents by their docket entry. If the sweep was skipped, the one-line disclosure goes here.
+4. **BACKGROUND** — factual and procedural history with record citations for every assertion. Include the district court's grounds of decision with pinpoint cites to the order; prune facts not needed to resolve the issues. Where a **whole claim or theory was litigated below and abandoned on appeal** (Step 2.6 Part 2) — one with no issue section to live in — note it here in a sentence, with the pinpoint where it was raised. Include a short **appellate procedural history** from the Step 0.5 docket sweep when it matters: record-constraining orders (with their motion/response/order cites), oral-argument waiver, superseded briefs an operative brief relies on, party nonappearance. Cite docket-only entries as "(Sup. Ct. Dkt., {date})" and swept documents by their docket entry. If the sweep was skipped, the one-line disclosure goes here. **Name what was not available:** one sentence listing the record items that were not in the materials and could bear on an issue, who cites them, and which issue they touch ("The trial videos, Exhibits 64–66, were not in the materials; both sides cite them on Issue IV"). Omit it if nothing is missing.
 4.5. **PENDING MOTIONS (conditional section)** — If Step 0.5 bucket 2 found any motion the docket reflects no ruling on, add a short section (after BACKGROUND, before Issue I) listing each pending motion: movant, relief sought, response if any, and one line on how it interacts with the merits. State plainly that **the Court will need to resolve each of these with the merits** — a motion to strike, a motion for judicial notice, a motion to dismiss the appeal, a motion to supplement the record, or any other undecided motion. This is procedural housekeeping, not a disposition: describe what each motion asks and what turns on it; do not recommend how to rule. Omit the section entirely if nothing is pending.
 5. **Issue sections** — Roman numerals (I., II., III.), each with:
    - Preservation, sourced to the Step 2.6 trace with a pinpoint to the district court filing or transcript page — never to a brief page
@@ -1087,7 +1093,9 @@ Review the memo against this checklist before presenting:
 - [ ] **No issue is characterized as unpreserved, waived, or first raised on appeal** except in one of the three permitted forms (searched-and-absent naming the filings searched / record-incomplete naming what is missing / preserved with a pinpoint)
 - [ ] **Arguments raised below but abandoned on appeal (Step 2.6 Part 2) are reported** — at or just before the affected issue's standard of review, or in BACKGROUND if issue-wide — or the trace returned none
 - [ ] **If `preservation_trace: unavailable`:** the memo says so in each affected issue, presents the parties' preservation positions as assertions rather than findings, analyzes every issue's merits in full, and caps preservation-dependent confidence at moderate
-- [ ] **Length is appropriate:** ~8–12 pages typical; facts not needed to resolve the issues are pruned; if over 18 pages, the length is justified by multiple or particularly complex issues
+- [ ] **Length is appropriate:** ~8–12 pages typical; facts not needed to resolve the issues are pruned; not over 18 pages (about 5,900 words) without the **Length.** line described in Step 6.55
+- [ ] **Record items that were not in the materials and bear on an issue are named in BACKGROUND**
+- [ ] **No name stands for both a person and a company,** or for two people
 - [ ] All issues from Step 2 are addressed
 - [ ] Paragraph numbering [¶1], [¶2], etc. is sequential throughout
 - [ ] Every fact in BACKGROUND has a record citation
@@ -1156,6 +1164,8 @@ Audit the finished markdown memo with the jetredline skill, then feed its findin
 
 Add to both fact prompts:
 
+> For every figure, date, or document the memo sets against another, confirm that both concern the **same** building, project, period, or transaction; a comparison across two of them is a failed claim even if each figure is right.
+>
 > Check **every** statement about what the district court found, held, or said, every quotation from the record, every date and amount, and every concession, against the page cited. Read around the passage to see whether it was cut short: the hedge, the condition, the next sentence, the other witness. Then ask what the memo leaves out: a finding or testimony on the same pages that cuts against what the memo says. Return `### Fact-Check` with the claims that fail or are only partly supported and what the source says, those that change an issue first, and a line with how many you checked and how many passed.
 
 Wait for all four. If one fails or times out, say in the audit summary which part did not complete, and go on with the rest; **never block delivery on the audit.**
@@ -1182,7 +1192,9 @@ An error the audit found and the memo still contains is worse than one nobody fo
    ```
 
    `unfinished`: the memo says something was not checked, or carries a flag; open the source and settle it. `malformed`: a record cite whose ¶ has no number; give the page alone. `not-found`, `near`, `wrong-page`, `wrong-item`: the quoted words are not on the cited page; compare them with the page itself, since a scan's text can be wrong where the memo is right. A question the memo suggests for argument is in quotation marks but quotes nobody; ignore it. If the briefs are not recognized by file name, brief quotations show as `not-found`; check those by hand.
-6. **Keep the length.** Corrections add words. If the memo passes the length guideline, cut facts and repetition, not a correction or a side's best argument. Reread each paragraph you cut against its source.
+6. **Bring it back to length.** Corrections add words. The checker prints the word count and reports `long` above about 18 pages. Cut in this order: anything said both in BACKGROUND and in an issue; facts no assessment uses; authorities beyond the best one or two for a point; a point under "Not raised by the parties" that could not change the result; a weak argument's detail, down to a sentence. Never cut a correction, a side's best argument, or the caveat that makes a statement true. Reread each paragraph you cut against its source.
+
+   If four or more issues, or an unusual record, truly need more than 18 pages, add one line just above the provenance footer: `> **Length.** This memo runs about N pages because ...`. The reason names the issues that need the room. "The corrections added material" is not a reason.
 
 Do not run the audit again on the corrected memo.
 

@@ -73,7 +73,7 @@ The provenance footer (the final italic line) is **stamped automatically by `scr
 - **Over 18 pages must be justified** by multiple issues or particularly complicated issues. If a memo runs that long for any other reason, it is over-written — cut.
 - Where a threshold ground disposes of an issue, it is appropriate to note that alternative grounds need not be reached rather than developing each at equal length.
 
-**Page/word proxy (while drafting in markdown):** the bench-memo template (QTPalatine 13pt, 1.2 line spacing, justified) renders at *roughly* 350–450 words per page — so ~8–12 pages is approximately **3,000–5,000 words** of body text, and 18 pages is roughly **6,500–7,500 words**. Treat these as approximate; the rendered `.docx` page count (SKILL Step 8) is the authority. If unsure, render and check.
+**Page/word proxy (while drafting in markdown):** the bench-memo template (QTPalatine 13pt, 1.2 line spacing, justified) renders at *roughly* 350–450 words per page — so ~8–12 pages is approximately **3,000–5,000 words** of body text, and 18 pages is roughly **5,900 words** once tables, headings, and record cites are counted. Treat these as approximate; the rendered `.docx` page count (SKILL Step 8) is the authority. If unsure, render and check.
 
 ## Formatting Rules
 

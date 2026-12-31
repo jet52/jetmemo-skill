@@ -35,3 +35,17 @@ def test_exit_status(tmp_path):
     m.write_text('[¶1] The court held "the gate shall be locked nightly" (R1:1).\n')
     assert C.main([str(m)]) == 1
     assert C.main([str(tmp_path / "none.md")]) == 2
+
+
+def test_a_long_memo_needs_a_reason(tmp_path, capsys):
+    (tmp_path / "R1 - Order.pdf").write_bytes(b"%PDF-1.4\n")
+    (tmp_path / "R1 - Order.txt").write_text("[[page 1]]\nText of the order.\n")
+    m = tmp_path / "memo.md"
+    body = "[¶1] " + "word " * 7000
+    m.write_text(body)
+    assert C.main([str(m)]) == 1 and "long" in capsys.readouterr().out
+    m.write_text(body + "\n\n> **Length.** Five issues.\n")
+    assert C.main([str(m)]) == 0
+    m.write_text("[¶1] Short.\n\n## CITATION VERIFICATION\n\n" + "word " * 7000)
+    assert C.main([str(m)]) == 0
+    assert C.pages("[a b](https://x.example/very/long) c")[0] == 3
