@@ -96,6 +96,8 @@ def _escape_for_regex(text: str) -> str:
     pattern = re.escape(text).replace(r"\-", "[-\u2013\u2014]")
     if text and text[0].isalnum():
         pattern = r"(?<![A-Za-z0-9])" + pattern
+    if text.startswith("\u00a7"):          # not the second sign of a list's "\u00a7\u00a7"
+        pattern = "(?<!\u00a7)" + pattern
     if text and text[-1].isalnum():
         pattern += r"(?![A-Za-z0-9])"
     return pattern

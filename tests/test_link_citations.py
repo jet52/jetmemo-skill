@@ -93,6 +93,12 @@ def test_a_suspect_number_is_not_spread_through_the_memo():
     cites = [{"cite_text": "2099 ND 7\n1", "normalized": "2099 ND 7", "url": URL, "splice_suspect": True}]
     assert link_citations("See 2099 ND 7, \u00b6 12.", cites) == "See 2099 ND 7, \u00b6 12."
 
+
+def test_a_section_alias_does_not_split_a_double_section_sign():
+    cites = [{"cite_text": "N.D.C.C. \u00a7 99-06-01", "normalized": "N.D.C.C. \u00a7 99-06-01", "url": URL}]
+    out = link_citations("See N.D.C.C. \u00a7\u00a7 99-06-01 and 99-03-25; \u00a7 99-06-01.", cites)
+    assert "\u00a7[\u00a7" not in out and f"[\u00a7 99-06-01]({URL})" in out
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
