@@ -58,6 +58,17 @@ def _build_cite_map(citations: list[dict]) -> dict[str, str]:
             continue
         if text not in seen:
             seen[text] = url
+    # An opinion cited again at another paragraph, or with none: link the cite
+    # itself. The longer texts are substituted first, so this takes only what
+    # they leave.
+    for entry in citations:
+        base = entry.get("normalized") or ""
+        if not _NEUTRAL_CITE_RE.match(base) or base in seen or entry.get("splice_suspect"):
+            continue
+        to_ndlaw = "//ndlaw.org/" in (entry.get("text_link_url") or "")
+        url = (entry.get("ndlaw_url") if to_ndlaw else None) or entry.get("url")
+        if url:
+            seen[base] = url
     return seen
 
 
@@ -79,8 +90,10 @@ def _escape_for_regex(text: str) -> str:
     Appends a negative lookahead for word characters when the citation
     ends in an alphanumeric, so that "Rule 5" does not match inside
     "Rule 52" and "N.D.R.Juv.P. 5" does not match inside "N.D.R.Juv.P. 52".
+    A hyphen matches an en or em dash as well.
     """
-    pattern = re.escape(text)
+    # Citation text is held with plain hyphens; the memo may have any dash.
+    pattern = re.escape(text).replace(r"\-", "[-\u2013\u2014]")
     if text and text[0].isalnum():
         pattern = r"(?<![A-Za-z0-9])" + pattern
     if text and text[-1].isalnum():
@@ -311,7 +324,7 @@ def link_citations(markdown: str, citations: list[dict]) -> str:
         # Negative lookbehind: not preceded by ]( (url part of link) or
         # preceded by [ (link text opening). We use a callback to check
         # the surrounding context more carefully.
-        def _replace(m, _url=url, _cite=cite_text):
+        def _replace(m, _url=url):
             start = m.start()
             # Check if this match is inside an existing markdown link.
             # Look backward for an unmatched [ that would indicate we're
@@ -332,7 +345,7 @@ def link_citations(markdown: str, citations: list[dict]) -> str:
                 if ")" not in between:
                     return m.group(0)  # inside URL, skip
 
-            return f"[{_cite}]({_url})"
+            return f"[{m.group(0)}]({_url})"
 
         markdown = re.sub(pattern, _replace, markdown)
 

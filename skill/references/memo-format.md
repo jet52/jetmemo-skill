@@ -97,7 +97,8 @@ When `strength_mode` is enabled (default):
 
 - Assess which side has the stronger argument and whether it is more consistent with the text, precedent, and established interpretive principles
 - State the assessment with explicit qualifications, hedging, and a confidence level (high / moderate / low); note what would change it and any reason the stronger argument may not carry the outcome
-- Summarize the assessment in [¶1] and restate it in CONCLUSION
+- Where parts of an issue or award stand on different evidence or law, give each part its own confidence level
+- Summarize the assessment in [¶1] and restate it in CONCLUSION, with a sentence on how the issues depend on one another
 - **Never** state or imply a recommended disposition — do not write "The Court should affirm/reverse/remand" or that the Court should rule a particular way
 
 When `strength_mode` is disabled (neutral mode):

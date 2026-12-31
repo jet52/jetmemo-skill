@@ -290,12 +290,14 @@ def collect_subagent_rows(transcript_path) -> list:
     launches = []          # background agents, in launch order
     notifications = {}     # agentId -> parsed <task-notification>
     rows = []              # synchronous agents, in completion order
+    asked = {}             # tool_use id -> description; a synchronous result no longer carries it
     try:
         with open(transcript_path, "r", encoding="utf-8") as fh:
             for line in fh:
                 # Cheap prefilter -- transcripts run to hundreds of thousands
                 # of lines and only a handful concern subagents.
                 if '"agentType"' not in line and '"agentId"' not in line \
+                        and '"description"' not in line \
                         and "task-notification" not in line:
                     continue
                 try:
@@ -323,10 +325,18 @@ def collect_subagent_rows(transcript_path) -> list:
                     }
                     continue
 
+                message = record.get("message")
+                blocks = message.get("content") if isinstance(message, dict) else None
+                blocks = [b for b in blocks if isinstance(b, dict)] if isinstance(blocks, list) else []
+                for b in blocks:
+                    if b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task") and isinstance(b.get("input"), dict):
+                        asked[b.get("id")] = b["input"].get("description")
+
                 result = record.get("toolUseResult")
                 if not isinstance(result, dict):
                     continue
-                label = row_label(result.get("prompt"), result.get("description"))
+                used = next((b.get("tool_use_id") for b in blocks if b.get("type") == "tool_result"), None)
+                label = row_label(result.get("prompt"), result.get("description") or asked.get(used))
                 if not label:
                     continue
 

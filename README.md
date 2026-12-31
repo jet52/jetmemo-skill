@@ -141,6 +141,8 @@ jetmemo-skill/
     │   ├── nd-citation-style.md
     │   └── style-spec.md
     └── scripts/
+        ├── check_memo.py     ← unfinished work, malformed cites, misquotation (Step 6.55)
+        ├── check_quotes.py   ← are the quoted words on the page cited?
         ├── check_model.py    ← Opus-class model gate (Step 0.0)
         ├── check_update.py
         ├── compare_agents.py
@@ -148,6 +150,7 @@ jetmemo-skill/
         ├── link_citations.py
         ├── md_tidy.py        ← blank lines around lists/headings/tables (Step 10)
         ├── memo_to_docx.py
+        ├── must_read.py      ← rulings, sworn statements, motion papers to read (Step 1)
         ├── provenance.py     ← model/version/date stamp on the finished memo
         ├── splitmarks.py     ← record-packet splitter (v2.2.1)
         ├── textquality.py    ← text-layer scorer behind `--check-text`
@@ -237,7 +240,7 @@ search URL rather than the direct source.
 
 **jetpanel** provides multi-perspective legal analysis from competing jurisprudential methodologies. When both skills are installed, jetmemo automatically invokes jetpanel for close interpretive questions (now the default; suppressed only in neutral mode). Install it separately from the [jetpanel repo](https://github.com/jet52/jetpanel).
 
-**jetredline** audits the finished memo (Steps 6.5–6.6). When installed, jetmemo invokes it by default in audit mode: it auto-applies mechanical style edits, surfaces substantive concerns for review, and drafts fill-ins for genuinely-omitted brief arguments. Citation verification is excluded (Step 9 owns it). Opt out with "skip audit." Requires jetredline v4.4.0+ (audit mode); install it separately from the [jetredline repo](https://github.com/jet52/jetredline).
+**jetredline** audits the finished memo (Steps 6.5–6.6). When installed, jetmemo invokes it by default in audit mode: four auditors run at once (law and style, facts in two halves, brief coverage). jetmemo then applies mechanical style edits, checks each factual finding against the record and corrects the memo, reports what it rejected or left to you, and drafts fill-ins for genuinely-omitted brief arguments. Citation verification is excluded (Step 9 owns it). Opt out with "skip audit." Requires jetredline v4.4.0+ (audit mode); install it separately from the [jetredline repo](https://github.com/jet52/jetredline).
 
 ## Contributing
 

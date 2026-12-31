@@ -1,6 +1,6 @@
 ---
 name: jetmemo
-version: 3.23.0
+version: 3.24.0-dev1
 description: 'Generate bench memos for the North Dakota Supreme Court from appellate case PDFs. Use when the user provides case documents (briefs, notices of appeal, orders) and asks to draft a bench memo, generate a bench memo, prepare a case summary, or analyze an appeal. Triggers: bench memo, jetmemo, jet memo, draft memo, generate memo, case analysis, prepare memo, analyze appeal, memo for oral argument.'
 ---
 
@@ -18,6 +18,8 @@ Generate bench memos for ND Supreme Court oral arguments from appellate case PDF
 | Style reference        | `${CLAUDE_SKILL_DIR}/references/style-spec.md`    |
 | ND citation style      | `${CLAUDE_SKILL_DIR}/references/nd-citation-style.md` |
 | Memo format reference  | `${CLAUDE_SKILL_DIR}/references/memo-format.md`   |
+| Must-read list         | `${CLAUDE_SKILL_DIR}/scripts/must_read.py`                |
+| Memo checker           | `${CLAUDE_SKILL_DIR}/scripts/check_memo.py`               |
 | Citation checker       | `${CLAUDE_SKILL_DIR}/scripts/verify_citations.py` |
 | splitmarks             | `${CLAUDE_SKILL_DIR}/scripts/splitmarks.py`       |
 | Model-comparison spec  | `${CLAUDE_SKILL_DIR}/references/model-comparison.md` |
@@ -66,7 +68,7 @@ This rule governs the entire pipeline below; Steps 0, 2.5, 2.6, and 5 enforce it
 
 ### Step 0.0: Model Gate (run before anything else)
 
-jetmemo's reliability was measured on Opus-class models. The exposure here is larger than in a single-context skill: Phase 2 fans out to as many as seven parallel readers and **this context never reads the briefs or the record itself** — it sees only what those agents report back. A weaker reader's miss surfaces nowhere downstream, and the two blocking gates that would otherwise catch it (Step 2.5's essential-documents gate, Step 2.6's preservation trace) are the model's own assessment of its own reading. Confirm the runtime model before any of that starts.
+jetmemo's reliability was measured on Opus-class models. The exposure here is larger than in a single-context skill: Phase 2 fans out to as many as eight parallel readers and **this context never reads the briefs or the record itself** — it sees only what those agents report back. A weaker reader's miss surfaces nowhere downstream, and the two blocking gates that would otherwise catch it (Step 2.5's essential-documents gate, Step 2.6's preservation trace) are the model's own assessment of its own reading. Confirm the runtime model before any of that starts.
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/check_model.py"
@@ -110,7 +112,7 @@ Do not repeat the warning in every issue or in every agent's output. Note that S
 python3 "${CLAUDE_SKILL_DIR}/bootstrap_env.py"
 ```
 
-It finds or builds this skill's virtual environment and prints one line, `VENV_PYTHON=<absolute path>`. **Capture that path as a literal string** and use it wherever this document writes `$VENV_PYTHON`, which is every script below except the stdlib-only ones (`check_model.py`, `check_update.py`, `provenance.py`, `compare_agents.py`, `md_tidy.py`, which stay on `python3`). Substitute the literal path into the command; do not rely on a shell variable, which does not survive between tool calls. The venv lives in a prebuilt `skill/.venv` if one exists, else `~/.cache/jet-skills/jetmemo/<version>/venv` (built on first use, about 10 seconds, needs network), else the system temp dir (read-only home, e.g. Cowork). It is cheap after the first run. Never create a venv in the working directory.
+It finds or builds this skill's virtual environment and prints one line, `VENV_PYTHON=<absolute path>`. **Capture that path as a literal string** and use it wherever this document writes `$VENV_PYTHON`, which is every script below except the stdlib-only ones (`check_model.py`, `check_update.py`, `must_read.py`, `check_memo.py`, `provenance.py`, `compare_agents.py`, `md_tidy.py`, which stay on `python3`). Substitute the literal path into the command; do not rely on a shell variable, which does not survive between tool calls. The venv lives in a prebuilt `skill/.venv` if one exists, else `~/.cache/jet-skills/jetmemo/<version>/venv` (built on first use, about 10 seconds, needs network), else the system temp dir (read-only home, e.g. Cowork). It is cheap after the first run. Never create a venv in the working directory.
 
 If it exits 1 (no writable location, or no network for the first build), create one by hand and use its python the same way:
 
@@ -290,6 +292,18 @@ The tool writes `ndsc-docket/{case_number}_docket.json` by default — the **ful
 
    **Pin-cite entries.** Entries with `cite_type: "pin_cite"` are Bluebook short forms from the briefs (`491 F.3d at 363`, `Goss at 365`, `Niemeyer, ¶ 12`, `Id. ¶ 15`, bare `Rule 60(b)`) back-referencing an earlier full citation. They carry `parent_normalized` (the full cite they point to), and `pin_page` or `pin_paragraph` (a pin has no source of its own; it is verified against the parent's text). The parent is not always a case: an `Id.` after a rule/statute/constitution cite, and a bare `Rule 60(b)` short form (attributed to its rule set — parent like `N.D.R.Civ.P. 60`, subdivision in `pinpoint`), resolve to that authority. Route each resolved pin with its parent's verifier — Agent D for case parents, Agent E for rule/statute/constitution parents — so the pinpoint can be checked against the parent's text. Entries with a `pin_warning` field are **unresolved short forms** (no earlier full cite matches — e.g. a transposed volume number, or an `Id.` after an ambiguous string cite): treat each as a likely citation defect in the brief and note it in the memo's citation-check section. An entry with `pin_note` (and `unparsed_antecedent`: `brief`, `record`, or `transcript`) is an `Id.` that follows a brief, record, or transcript cite: correct usage pointing at a source the checker does not parse — not a defect; there is nothing to verify and nothing to report. Pin entries themselves never launch a standalone agent.
 
+5. **List what must be read.** The briefs point to what helps the briefs. This script names the rest from the file names and the record cites: every ruling, every sworn statement, every motion paper, and each other item that both sides, or the order and a side, cite.
+
+   ```bash
+   python3 "${CLAUDE_SKILL_DIR}/scripts/must_read.py" --case-dir . --order R40 --order R42 --transcript R50
+   ```
+
+   Name each order and judgment on appeal with `--order` and each transcript with `--transcript`; they have their own agents. If it says a brief was not recognized, name it: `--doc "At. Br.=opening.pdf"` (`"Ae. Br."`, `"At. Reply Br."`).
+
+   Mark everything it lists `essential: true` in the manifest. **RULINGS**, **SWORN**, and **CITED BY MORE THAN ONE** go to Agent C4 in Phase 2; **MOTION PAPERS** join the `dc-filing` set that Agent G reads in Step 2.6. **YOUR CALL** is what was too long to require; take from it what an issue turns on. You may drop an item only if its first page shows it is routine (a scheduling order, proof of mailing), and the manifest says so.
+
+   If it exits 2 because the record is not split into `R<n> - <Name>.pdf` files, make the same list by hand from the record index.
+
 ---
 
 ## Legal-Research MCP Servers (ndlaw, CourtListener)
@@ -345,7 +359,7 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 
 - Paths to relevant `.txt` files (or PDF paths and the **Viewing a page** note if `needs_visual_read`), each as its **exact filename** from the manifest — never a glob or a bare record number. If an agent must find record items itself, tell it to match `"R{n} - "*`, not `R{n}*` (see Step 0, item 3)
 - Focused extraction instructions
-- **The page-pinpoint note, verbatim, in every prompt that asks for record or brief pinpoints** (A, B, C1, C2, C3, G, H, and any targeted read):
+- **The page-pinpoint note, verbatim, in every prompt that asks for record or brief pinpoints** (A, B, C1, C2, C3, C4, G, H, and any targeted read):
 
   > **Page pinpoints.** Each page of a `.txt` file opens with a line `[[page N]]`; N is the PDF page. For a record item, that N is the pinpoint: text under `[[page 12]]` of R45 is `R45:12`. For a brief, cite the page number **printed on the page**, which can differ from N; use the marker to find the page, then read its printed number. Take every pinpoint from the marker or the printed number. Never estimate a page from where a passage falls in the file. When a passage runs across a marker, cite both pages. If a file has no markers, say so in your report instead of guessing pages.
 - Expected output format (structured markdown)
@@ -560,6 +574,28 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 >
 > Return only the structured extraction. Do not analyze or recommend.
 
+### Agent C4: Other Rulings, Sworn Statements, and Shared Exhibits (Conditional)
+
+**Launch only if** the must-read list (Step 1, item 5) has anything under RULINGS, SWORN, or CITED BY MORE THAN ONE. If those run past about 150 pages, use two agents and divide the items by record number.
+
+**Prompt template:**
+
+> **Other Rulings, Sworn Statements, and Shared Exhibits**
+>
+> Read each of these in full: `[exact paths]`
+>
+> For each, in structured markdown, with a pinpoint (R##:page, and ¶ where numbered) for every statement:
+>
+> - **A ruling:** what was asked, what the court decided, each reason it gave, and any finding or characterization of the evidence or the claims. Note anything it left open or said it would decide later.
+> - **A sworn statement:** who, on whose side, and for what purpose; each fact stated from the witness's own knowledge; what is only belief, hearsay, or conclusion; and what it does **not** say on the point it was offered for.
+> - **An exhibit:** what it is, its date, who sent it to whom, whether it was received, and what it says on the points the parties cite it for. Quote the words that matter as whole sentences.
+>
+> **Quote whole sentences,** with the condition or hedge in them. If the next sentence changes the meaning, quote it too.
+>
+> End with a list of any place where two of these items conflict.
+>
+> Return only the structured extraction. Do not analyze or recommend.
+
 ### Agent D: Precedent Lookup (Conditional)
 
 **Launch only if** `citations.json` contains entries with `cite_type` in `neutral_cite`, `us_supreme_court`, `federal_reporter`, or `regional_reporter`.
@@ -711,7 +747,7 @@ Launch all applicable agents **simultaneously** using the Task tool (`subagent_t
 
 ### Step 2: Collect and Consolidate
 
-**GATE: Do not begin synthesis until ALL launched agents have returned or timed out (5-minute timeout).** Use `TaskOutput` with `block: true` for each agent to wait for completion. If an agent exceeds the timeout, treat it as failed and apply fallback handling.
+**GATE: Do not begin synthesis until ALL launched agents have returned or timed out (20-minute timeout).** The case-law agent alone can take more than five minutes on a normal case. Use `TaskOutput` with `block: true` for each agent to wait for completion. If an agent exceeds the timeout, treat it as failed and apply fallback handling.
 
 Collect results from all agents. Then:
 
@@ -742,6 +778,7 @@ Collect results from all agents. Then:
 
 1. **Assemble the essential set:** the union of
    - every order and judgment on appeal (manifest `essential: true`),
+   - everything on the must-read list (Step 1, item 5) that you did not drop as routine,
    - every document on Agent A's **Key Documents for Quick Reference** list, plus any document an agent flagged as highly relevant to an issue, and
    - every `dc-filing` bearing on any issue's preservation.
    
@@ -754,6 +791,8 @@ Collect results from all agents. Then:
 2. **Confirm each was actually read.** A document counts as read only if its text (or a visual read of its pages) is present in an agent's returned analysis — not merely named, and not characterized from a brief's description of it.
 
 3. **Read the unread.** For any essential document with `read_status: unread`, launch a targeted read now (Agent C2-style for orders; a focused subagent reading the specific record item for others, using the Step 0 retrieval procedure for scanned/buried items) and **block** until it returns. Then set `read_status: read`.
+
+   **A document in the folder is read, not disclaimed.** The memo may not tell its reader that a document it had was not checked, and no confidence level may rest on one. If you find yourself writing that, read the document now.
 
 4. **Handle genuine absence:**
    - If an **order or judgment** cannot be located in the provided materials, **stop and ask the user** for it — do not proceed on inference.
@@ -841,6 +880,15 @@ For each consolidated issue:
    **If `preservation_trace: unavailable`,** say so in this issue's preservation discussion and treat preservation as an open question — then **analyze the merits in full anyway.** An untraced non-preservation belief must not truncate the merits analysis; a false "unpreserved" that shortens an issue costs the Court more than a false "preserved," because it tells a justice the issue can be disposed of without reaching it. An untraced preservation doubt flags; it never disposes.
 5. **Flag statutory interpretation issues** — if the issue turns on statutory text, identify the interpretive question, the competing readings, and any relevant canons.
 6. **If `strength_mode` is enabled (default)**, assess which side has the stronger argument on this issue and whether it is more consistent with the text, precedent, and established interpretive principles, with reasoning. State the assessment with appropriate qualifications and hedging and an explicit confidence level (high / moderate / low), and note what would change it. Do **not** state or imply a recommended disposition — do not say the ruling should be affirmed, reversed, or remanded, or that the Court should rule a particular way; the assessment addresses argument strength and doctrinal fit, not how the case should be decided. Where the stronger argument may still not carry the outcome (e.g., a preservation problem, the standard of review, or a dispositive threshold ground), say so and lower the confidence accordingly. **Confidence is asymmetric as to preservation:** any assessment that rests on an issue being unpreserved, waived, or first raised on appeal is **capped at moderate** unless the Step 2.6 trace returned `PRESERVED` or `SEARCHED-NOT-FOUND` for that issue. A `RECORD-INCOMPLETE` verdict or an unavailable trace caps it at moderate no matter how confident the appellee's waiver argument sounds. For close questions, suggest one or two questions for oral argument that would press counsel on the central strength or weakness of a position. If `strength_mode` is disabled, end the analysis after presenting both sides' strongest positions without assessing which is stronger.
+
+   **Give distinct parts their own confidence.** Where an issue or an award has parts that stand on different evidence or different law (two kinds of work, two counts, two grounds, liability and amount), assess each part and give each its own level. One level for the whole hides the weak part behind the strong one. Do not split an issue whose parts would come out the same.
+7. **Answer four questions that are easy to miss:**
+   - **Did the court rule more than once,** or both orally and in writing? If so, how do the versions differ, and which one governs?
+   - **If the reason given is wrong, can the result stand on another?** If it cannot be told whether the court would have reached the same result, what follows?
+   - **Who had the burden** at each step, and did the court hold the right party to it?
+   - **What would each side actually get** if it won this issue?
+
+**Then look across the issues.** Say which ones matter only if another comes out a certain way, and what happens to the judgment, including the amount, under each combination that matters. State the result in a sentence or two in ¶1 and the CONCLUSION: "the award stands if either Issue I or Issue III does." This describes how the issues fit together; it recommends nothing.
 
 ### Step 3.5: Interpretive Panel (Optional)
 
@@ -1010,7 +1058,7 @@ Write the complete bench memo in markdown per `memo-format.md`:
 
 1. **Header** — case number, case name, oral argument date (omit if unknown), "Claude First Draft"
 2. **Quick Reference** — 4-8 key documents with record citations (from Agent A) — every one of which was read per Step 2.5
-3. **Opening [¶1]** — summarize the case and identify all issues. If `strength_mode` (default), summarize each issue's strength assessment with its confidence level (state no recommended disposition). Otherwise, state the key tension or question the case presents.
+3. **Opening [¶1]** — summarize the case and identify all issues. If `strength_mode` (default), summarize each issue's strength assessment with its confidence level, by part where the parts differ, and how the issues depend on one another (state no recommended disposition). Otherwise, state the key tension or question the case presents.
 4. **BACKGROUND** — factual and procedural history with record citations for every assertion. Include the district court's grounds of decision with pinpoint cites to the order; prune facts not needed to resolve the issues. Where a **whole claim or theory was litigated below and abandoned on appeal** (Step 2.6 Part 2) — one with no issue section to live in — note it here in a sentence, with the pinpoint where it was raised. Include a short **appellate procedural history** from the Step 0.5 docket sweep when it matters: record-constraining orders (with their motion/response/order cites), oral-argument waiver, superseded briefs an operative brief relies on, party nonappearance. Cite docket-only entries as "(Sup. Ct. Dkt., {date})" and swept documents by their docket entry. If the sweep was skipped, the one-line disclosure goes here.
 4.5. **PENDING MOTIONS (conditional section)** — If Step 0.5 bucket 2 found any motion the docket reflects no ruling on, add a short section (after BACKGROUND, before Issue I) listing each pending motion: movant, relief sought, response if any, and one line on how it interacts with the merits. State plainly that **the Court will need to resolve each of these with the merits** — a motion to strike, a motion for judicial notice, a motion to dismiss the appeal, a motion to supplement the record, or any other undecided motion. This is procedural housekeeping, not a disposition: describe what each motion asks and what turns on it; do not recommend how to rule. Omit the section entirely if nothing is pending.
 5. **Issue sections** — Roman numerals (I., II., III.), each with:
@@ -1031,6 +1079,9 @@ Review the memo against this checklist before presenting:
 
 - [ ] **Every order and judgment on appeal was read in full** and is pinpoint-cited; its grounds of decision are stated from the order itself, not the briefs (Essential-Documents Rule / Step 2.5)
 - [ ] **Every Quick Reference / key / highly-relevant document was actually read** — none is characterized solely from a party's brief; any genuinely-absent one is explicitly flagged
+- [ ] **Nothing on the must-read list went unread,** and the memo nowhere says that a document in the folder was not checked
+- [ ] **No [verify] or [review] mark in the body:** the point was settled from the source, or stated as an open question in words
+- [ ] **Parts of an issue or award that stand on different footing have separate confidence levels,** and ¶1 and the CONCLUSION say how the issues depend on one another
 - [ ] **No hedging about the district court's reasoning** ("appears to," "seems," "evidently") — any such phrase is resolved by reading the order, or flagged as a true record gap
 - [ ] **Every preservation conclusion cites a district court filing or transcript page — never a brief page.** Search the draft for "the brief identifies no," "the brief does not cite," "the brief is silent," and any other sentence whose subject is a brief where the reader needs a record fact; each must be converted to a record-based statement or replaced with an explicit statement that the filings were searched (naming them) or were not available
 - [ ] **No issue is characterized as unpreserved, waived, or first raised on appeal** except in one of the three permitted forms (searched-and-absent naming the filings searched / record-incomplete naming what is missing / preserved with a pinpoint)
@@ -1079,31 +1130,61 @@ When presenting the finished memo to the user, include Agent D's **Lookup Method
 
 Audit the finished markdown memo with the jetredline skill, then feed its findings back into the draft. This catches prose, consistency, jurisdictional, fact, and argument-coverage issues before the memo is finalized.
 
-**Activation:** Run by default. **Opt out** only if the user's request contains "skip audit," "no audit," or "without audit" — then skip to Step 7.
+**Activation:** Run by default. **Opt out** only if the user's request contains "skip audit," "no audit," or "without audit" — then run the checker (Step 6.55, item 5) and go to Step 7.
 
-**Prerequisite:** jetredline must be installed at `~/.claude/skills/jetredline/SKILL.md`. If it is not, skip this step (and Step 6.6) silently and proceed to Step 7.
+**Prerequisite:** jetredline must be installed at `~/.claude/skills/jetredline/SKILL.md`. If it is not, skip this step and Step 6.6 silently, run the checker (Step 6.55, item 5), and proceed to Step 7.
 
 **Why a separate skill:** jetredline owns the style, consistency, and analytical-rigor rules; invoking it (rather than reimplementing them) means jetmemo inherits its future improvements. **Citation verification is deliberately excluded** — jetmemo's Step 9 is the citation authority, so the audit skips jetredline's Pass 3A/3B to avoid duplicate work.
 
-**Invoke** one subagent (Task tool, `subagent_type: general-purpose`):
+**Invoke four subagents at once** (Task tool, `subagent_type: general-purpose`). One reader asked to check everything samples; four with one job each do not. Each gets the first block below, then its own job:
 
-> Read the jetredline skill at `~/.claude/skills/jetredline/SKILL.md` and execute it in **audit mode** on this bench memo.
+> Audit one aspect of this bench memo. You did not write it, and nobody has told you it is right.
 >
-> - Draft (markdown): `{case_number}_memo.md`
-> - Document type: memo. Output: analysis-only; **write no files**; return results to me inline.
-> - Briefs/record (for Pass 4 fact-check and Pass 6 brief-matching): `[brief/record .pdf paths]`. **Text extractions already exist** as `[corresponding .txt paths]` — use them; do **not** re-run pdftotext. Each page of a `.txt` opens with a `[[page N]]` line (N = PDF page): check record page pinpoints against those markers, and brief pinpoints against the page number printed on the page.
-> - Run passes **1, 2, 3C, 4, 5, 6**. **Skip Pass 3A/3B** (citation verification is handled separately). **Skip readability metrics** in Pass 5.
-> - Preserve all markdown link syntax; never edit a URL.
-> - Return exactly two parts per jetredline's audit-mode contract: (1) a ```json `edits[]` block of style `replace` edits, then (2) a "Substantive Concerns" markdown section (Jurisdiction, Fact-Check, Brief Coverage, Analytical Rigor, Negative Treatment, Style Notes).
+> - Memo (markdown): `{case_number}_memo.md`. Read it in full first.
+> - Read `~/.claude/skills/jetredline/references/audit-mode.md`: it sets the rules and the form of the results. You are a caller-spawned audit in that mode, running only the passes named below. **Do not open jetredline's `SKILL.md`** (it is long, and its choices are made here) unless a file named below is missing.
+> - Pass files are in `~/.claude/skills/jetredline/references/pass-instructions/`. Where one speaks of a temp folder or a results file, ignore it and return your results to me. Write no files and change nothing.
+> - Passes 3A and 3B (citation format and verification) and readability metrics are **not** part of this audit.
+> - Briefs and record: `[brief/record .pdf paths]`. **Text already exists** in the `.txt` beside each; do not re-run pdftotext. Each page opens with a `[[page N]]` line (N = PDF page): check record pinpoints against those markers, and brief pinpoints against the page number printed on the page. `[the **Viewing a page** note]`
+> - Do not read my working files (agent results, manifest, drafts). The audit rests on the briefs and record.
 
-Wait for the subagent (`TaskOutput` with `block: true`). If it fails or times out, note that the audit did not complete and proceed to Step 7 with the un-audited memo — **never block delivery on the audit.**
+| Agent | Passes | Job |
+| --- | --- | --- |
+| **Audit: law and style** | 1, 2, 3C, 5 | `pass1-jurisdiction.md` (memo variant), `pass2-style.md`, `pass5-rigor.md`. Does each assessment follow from its reasons? Do ¶1, the issue, and the CONCLUSION agree on it and on the confidence? Does each side get its best argument? Returns the ```json `edits[]` block (at most 40, preserving link syntax and never editing a URL), then Jurisdiction, Analytical Rigor, Negative Treatment, and Style Notes |
+| **Audit: facts, first half** | 4 | `pass4-factcheck.md`, on the opening, BACKGROUND, and the first half of the issues |
+| **Audit: facts, second half** | 4 | `pass4-factcheck.md`, on the remaining issues and the CONCLUSION |
+| **Audit: brief coverage** | 6 | `pass6-brief-matching.md`, all briefs. Also check every statement that a party concedes, does not dispute, or does not address something |
+
+Add to both fact prompts:
+
+> Check **every** statement about what the district court found, held, or said, every quotation from the record, every date and amount, and every concession, against the page cited. Read around the passage to see whether it was cut short: the hedge, the condition, the next sentence, the other witness. Then ask what the memo leaves out: a finding or testimony on the same pages that cuts against what the memo says. Return `### Fact-Check` with the claims that fail or are only partly supported and what the source says, those that change an issue first, and a line with how many you checked and how many passed.
+
+Wait for all four. If one fails or times out, say in the audit summary which part did not complete, and go on with the rest; **never block delivery on the audit.**
 
 **Process the results:**
 
-1. **Auto-apply mechanical edits.** For each entry in Part 1 where `type == "replace"` **and** `source_pass == "style"`, apply the change to the markdown by exact `old` → `new` replacement.
+1. **Auto-apply mechanical edits.** For each entry in the `edits[]` block where `type == "replace"` **and** `source_pass == "style"`, apply the change to the markdown by exact `old` → `new` replacement.
    - If `old` is not found, or matches more than one location, **do not apply** — add it to a "Could not auto-apply (review manually)" list.
-   - Apply only Part 1 style edits this way. Never auto-apply anything from Part 2.
-2. **Surface substantive concerns.** Hold Part 2 for the audit summary below — these are for the user's judgment, not auto-applied. The **Brief Coverage** table feeds Step 6.6.
+   - Apply only these style edits without judgment. Everything else goes through Step 6.55 or 6.6.
+2. **Sort the rest.** Fact-Check, Jurisdiction, and Analytical Rigor findings go to Step 6.55. The **Brief Coverage** table goes to Step 6.6. Negative Treatment goes in the audit summary, and any flagged case the memo relies on is checked now with `check_treatment`.
+
+### Step 6.55: Correct the Memo
+
+An error the audit found and the memo still contains is worse than one nobody found. Do this whether or not the audit ran in full.
+
+1. **For each finding, open the source page and decide.** The auditor can be wrong. Never correct the memo on an auditor's word alone, and never reject a finding on your memory of the record.
+2. **Fix what the source shows is wrong, everywhere the memo says it:** ¶1, BACKGROUND, the issue, the CONCLUSION, and any table.
+3. **Follow the correction into the reasoning.** If an assessment or its confidence rested on the wrong fact, or on the absence of the omitted one, work the assessment out again. Do not leave the old assessment standing on a new fact.
+4. **Leave judgment calls to the user.** A finding you reject, or one that turns on a matter of opinion, goes in the audit summary with your reason in a sentence.
+5. **Run the checker,** from the case folder, and settle what it reports:
+
+   ```bash
+   python3 "${CLAUDE_SKILL_DIR}/scripts/check_memo.py" {case_number}_memo.md
+   ```
+
+   `unfinished`: the memo says something was not checked, or carries a flag; open the source and settle it. `malformed`: a record cite whose ¶ has no number; give the page alone. `not-found`, `near`, `wrong-page`, `wrong-item`: the quoted words are not on the cited page; compare them with the page itself, since a scan's text can be wrong where the memo is right. A question the memo suggests for argument is in quotation marks but quotes nobody; ignore it. If the briefs are not recognized by file name, brief quotations show as `not-found`; check those by hand.
+6. **Keep the length.** Corrections add words. If the memo passes the length guideline, cut facts and repetition, not a correction or a side's best argument. Reread each paragraph you cut against its source.
+
+Do not run the audit again on the corrected memo.
 
 ### Step 6.6: Brief-Gap Remediation
 
@@ -1120,11 +1201,11 @@ Process the **Brief Coverage** table from the audit (Pass 6) to fill genuinely-o
 
 3. **Insert** each fill-in under the correct issue heading (or as a new sub-point A/B/C), or deepen the existing partial treatment in place.
 
-4. **Do not re-audit** the additions (avoids regress). Their new citations are verified downstream — Step 7 links them and Step 9 verifies them.
+4. **Do not re-audit** the additions (avoids regress), but run `check_memo.py` once more on their quotations. Their new citations are verified downstream — Step 7 links them and Step 9 verifies them.
 
 ### Step 6.7: Reconcile Paragraph Numbering
 
-After Steps 6.5–6.6, the auto-applied edits and any fill-ins may have shifted content. Re-sequence the `[¶N]` markers so numbering is sequential and contiguous throughout the memo. Do this last, immediately before Step 7. Confirm no `[¶N]` is duplicated or skipped.
+After Steps 6.5–6.6, the auto-applied edits, corrections, and any fill-ins may have shifted content. Re-sequence the `[¶N]` markers so numbering is sequential and contiguous throughout the memo. Do this last, immediately before Step 7. Confirm no `[¶N]` is duplicated or skipped.
 
 **Audit summary — present to the user** (after Step 9, with the finished memo):
 
@@ -1132,8 +1213,9 @@ After Steps 6.5–6.6, the auto-applied edits and any fill-ins may have shifted 
 ## Memo Audit (jetredline)
 
 - Auto-applied: N style/grammar edits
+- Corrected: [each factual or reasoning correction, with its ¶ and source page; and any assessment or confidence level that changed; or "none"]
 - Arguments filled in: [for each — "Added: {party}'s {argument}, br. pp. X–Y" or "Deepened: …"; or "none"]
-- For your review: [grouped Substantive Concerns — Jurisdiction, Fact-Check, remaining Brief Coverage notes, Analytical Rigor, Negative Treatment]
+- For your review: [findings you rejected or left to the user's judgment, each with the reason; Negative Treatment; anything `check_memo.py` still reports]
 - Could not auto-apply: [list, or "none"]
 ```
 

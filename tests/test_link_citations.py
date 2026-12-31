@@ -77,6 +77,22 @@ def test_id_pass_then_map_pass_compose():
     assert out == f"A, [2024 ND 1]({URL}), ¶ 3. [Id.]({URL}) ¶ 4."
 
 
+
+def test_dashes_in_the_memo_match_and_are_kept():
+    cites = [{"cite_text": "2099 ND 7, \u00b6\u00b6 5\u20139", "normalized": "2099 ND 7", "url": URL}]
+    assert link_citations("See 2099 ND 7, \u00b6\u00b6 5\u20139.", cites) == f"See [2099 ND 7, \u00b6\u00b6 5\u20139]({URL})."
+
+
+def test_second_cite_to_an_opinion_at_another_paragraph_is_linked():
+    cites = [{"cite_text": "2099 ND 7, \u00b6 5", "normalized": "2099 ND 7", "url": URL}]
+    out = link_citations("A, 2099 ND 7, \u00b6 5. Later 2099 ND 7, \u00b6 12; but 2099 ND 71 is another case.", cites)
+    assert out == f"A, [2099 ND 7, \u00b6 5]({URL}). Later [2099 ND 7]({URL}), \u00b6 12; but 2099 ND 71 is another case."
+
+
+def test_a_suspect_number_is_not_spread_through_the_memo():
+    cites = [{"cite_text": "2099 ND 7\n1", "normalized": "2099 ND 7", "url": URL, "splice_suspect": True}]
+    assert link_citations("See 2099 ND 7, \u00b6 12.", cites) == "See 2099 ND 7, \u00b6 12."
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
